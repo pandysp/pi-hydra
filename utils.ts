@@ -21,7 +21,7 @@ export const OBSERVATION_DELIVERIES = ["none", ...HEAD_DELIVERIES] as const;
 export type ObservationDelivery = (typeof OBSERVATION_DELIVERIES)[number];
 export const HEAD_OPERATIONS = ["add", "remove"] as const;
 // How long an added head lives: ongoing checks after every response until it
-// is removed or its end condition is met; once makes exactly one check.
+// is removed; once makes exactly one check.
 export const HEAD_LIFETIMES = ["ongoing", "once"] as const;
 export type HeadLifetimeName = (typeof HEAD_LIFETIMES)[number];
 export type HeadOperation = (typeof HEAD_OPERATIONS)[number];
@@ -89,33 +89,26 @@ export function formatHeadManagementReceipt(operation: HeadOperation, head: stri
 	return `${operation === "add" ? "Added" : "Removed"} ${name}${lifetime ? ` ${lifetime}` : ""} — ${explanation}`;
 }
 
-/** An Anthropic acting head's answer: its decision, and whether it says done. */
-export type ParsedDecision = Decision & { done?: true };
-
-function asDecision(value: unknown): ParsedDecision | null {
+function asDecision(value: unknown): Decision | null {
 	if (typeof value !== "object" || value === null) {
 		return null;
 	}
-	const obj = value as { action?: unknown; reason?: unknown; message?: unknown; done?: unknown };
+	const obj = value as { action?: unknown; reason?: unknown; message?: unknown };
 	if (typeof obj.action !== "string" || !(HEAD_ACTIONS as readonly string[]).includes(obj.action)) {
 		return null;
 	}
-	if (obj.done !== undefined && typeof obj.done !== "boolean") {
-		return null;
-	}
-	const done = obj.done === true ? { done: true as const } : {};
 	const action = obj.action as Action;
 	const reason = typeof obj.reason === "string" ? obj.reason.slice(0, 200) : "";
 	const message = typeof obj.message === "string" ? obj.message.trim().slice(0, 500) : "";
 	// A delivery with nothing to deliver is recorded as the noop it is, so
 	// stats never count a delivery that said nothing.
 	if (action !== "noop" && message === "") {
-		return { action: "noop", reason: reason ? `${reason} (empty message)` : "empty message", message: "", ...done };
+		return { action: "noop", reason: reason ? `${reason} (empty message)` : "empty message", message: "" };
 	}
-	return { action, reason, message, ...done };
+	return { action, reason, message };
 }
 
-function tryParseDecision(text: string): ParsedDecision | null | undefined {
+function tryParseDecision(text: string): Decision | null | undefined {
 	try {
 		return asDecision(JSON.parse(text));
 	} catch (error) {
@@ -128,7 +121,7 @@ function tryParseDecision(text: string): ParsedDecision | null | undefined {
  * Anthropic heads hand back a small blob of JSON. OpenAI heads call the hydra
  * tool instead, so this is not used there.
  */
-export function parseDecision(text: string): ParsedDecision | null {
+export function parseDecision(text: string): Decision | null {
 	const cleaned = text
 		.replace(/^```(?:json)?\s*\n?/i, "")
 		.replace(/\n?```\s*$/, "")
@@ -141,7 +134,7 @@ export function parseDecision(text: string): ParsedDecision | null {
 	// decision from an invalid answer, or pick one of several decisions.
 	let start = cleaned.indexOf("{");
 	if (start === -1) return null;
-	let decision: ParsedDecision | undefined;
+	let decision: Decision | undefined;
 	let depth = 0;
 	let quoted = false;
 	let escaped = false;
@@ -241,14 +234,14 @@ export interface HeadDefinition {
  * branch switch. A --hydra-heads flag wins over what was saved, because what
  * the user just typed beats what they wanted last time. Heads marked
  * autostart seed a session that has neither. `lenses` and `lens` are the old
- * names for the same thing, still read so old sessions load.
+ * names for the same thing, still read so old sessions load. `added` is read
+ * only to leave out the heads it names (see savedHeadsThatEnded).
  */
 export interface HydraConfig {
 	heads: string[];
-	/** What the add call said about active heads without a file or with an end condition. */
-	added?: Record<string, AddedHead>;
 	lenses?: string[];
 	lens?: string;
+	added?: unknown;
 }
 
 export function isValidHeadName(name: string): boolean {
@@ -380,14 +373,6 @@ export interface ObservationProtocolOptions {
 	activeHeads?: readonly string[];
 	/** What has already been delivered, so a head does not repeat it. */
 	deliveryContext?: DeliveryContext;
-	/** The condition after which this head ends itself, if it has one. */
-	endsWhen?: string;
-}
-
-// Only heads with an end condition are told about done; for every other head
-// the word appears nowhere, so it cannot be mistaken for "this check is over".
-function endConditionNote(endsWhen: string | undefined, how: string): string {
-	return endsWhen === undefined ? "" : ` This head ends when: ${endsWhen}. If that is true now, ${how}; otherwise leave done out.`;
 }
 
 const STEER_ONLY_DECISION_SHAPE =
@@ -477,11 +462,11 @@ function enumeratedDeliveryContext(context: DeliveryContext): string {
 
 // `deliveryGuidance` says what steer does on the host running the head;
 // a host whose delivery differs from pi's passes its own so heads are not told otherwise.
-function enumeratedDecisionProtocol(head: string, deliveryGuidance: string, endsWhen: string | undefined): string {
+function enumeratedDecisionProtocol(head: string, deliveryGuidance: string): string {
 	return `Reply with one JSON object, nothing else:
 ${ENUMERATED_DECISION_SHAPE}
 
-Return one entry for each finding you choose to report under this head's instructions, or an empty findings array if there are none.${endConditionNote(endsWhen, 'add "done": true to the JSON object')} ${deliveryGuidance} You cannot use tools, even if their definitions are visible. You get one model call, with no retry or further turn. Do not start message with [pi-hydra ${head}].`;
+Return one entry for each finding you choose to report under this head's instructions, or an empty findings array if there are none. ${deliveryGuidance} You cannot use tools, even if their definitions are visible. You get one model call, with no retry or further turn. Do not start message with [pi-hydra ${head}].`;
 }
 
 /** The answering rules plus what has already been delivered, sent separately. */
@@ -489,13 +474,12 @@ export function buildEnumeratedJudgeObservationEnvelope(
 	head: string,
 	context: DeliveryContext,
 	deliveryGuidance: string = OBSERVER_DELIVERY_GUIDANCE,
-	endsWhen?: string,
 ): string {
 	return `${OBSERVER_GUIDANCE} The previous user message contains all instructions for the ${head} head.
 
 ${enumeratedDeliveryContext(context)}
 
-${enumeratedDecisionProtocol(head, deliveryGuidance, endsWhen)}`;
+${enumeratedDecisionProtocol(head, deliveryGuidance)}`;
 }
 
 /** The same, folded into one message with the instruction. */
@@ -504,7 +488,6 @@ export function buildEnumeratedJudgeObservationPrompt(
 	instruction: string,
 	context: DeliveryContext,
 	deliveryGuidance: string = OBSERVER_DELIVERY_GUIDANCE,
-	endsWhen?: string,
 ): string {
 	return `<system-reminder>${OBSERVER_GUIDANCE}
 
@@ -512,14 +495,12 @@ ${headInstructions(instruction)}
 
 ${enumeratedDeliveryContext(context)}
 
-${enumeratedDecisionProtocol(head, deliveryGuidance, endsWhen)}</system-reminder>`;
+${enumeratedDecisionProtocol(head, deliveryGuidance)}</system-reminder>`;
 }
 
 export interface EnumeratedDecisionResult {
 	decisions: Decision[] | null;
 	error: string | null;
-	/** The head says its end condition is met. Only heads with ends_when act on it. */
-	done?: true;
 }
 
 /**
@@ -538,11 +519,6 @@ export function parseEnumeratedDecision(text: string): EnumeratedDecisionResult 
 	if (typeof value !== "object" || value === null || !Array.isArray((value as { findings?: unknown }).findings)) {
 		return { decisions: null, error: "completion requires a findings array" };
 	}
-	const doneValue = (value as { done?: unknown }).done;
-	if (doneValue !== undefined && typeof doneValue !== "boolean") {
-		return { decisions: null, error: "done must be true or false" };
-	}
-	const done = doneValue === true ? { done: true as const } : {};
 	const findings: Decision[] = [];
 	for (const [index, item] of (value as { findings: unknown[] }).findings.entries()) {
 		if (typeof item !== "object" || item === null) {
@@ -563,7 +539,7 @@ export function parseEnumeratedDecision(text: string): EnumeratedDecisionResult 
 		});
 	}
 	if (findings.length === 0) {
-		return { decisions: [{ action: "noop", reason: "no findings", message: "" }], error: null, ...done };
+		return { decisions: [{ action: "noop", reason: "no findings", message: "" }], error: null };
 	}
 	// Deprecated print grouping is retained, though heads cannot select it.
 	const batch = (action: "print" | "steer", selected: Decision[]): Decision => ({
@@ -583,11 +559,7 @@ export function parseEnumeratedDecision(text: string): EnumeratedDecisionResult 
 	if (agent.length > 0) {
 		decisions.push(batch("steer", agent));
 	}
-	return {
-		decisions,
-		error: null,
-		...done,
-	};
+	return { decisions, error: null };
 }
 
 function actingDeliveryContext(context: DeliveryContext | undefined): string {
@@ -615,7 +587,7 @@ ${headInstructions(instruction)}
 When finished, reply with one JSON object, nothing else:
 ${STEER_ONLY_DECISION_SHAPE}
 
-Use noop when there is nothing to report.${endConditionNote(options.endsWhen, 'add "done": true to the JSON object')} ${OBSERVER_DELIVERY_GUIDANCE} Do not start message with [pi-hydra ${head}].</system-reminder>`;
+Use noop when there is nothing to report. ${OBSERVER_DELIVERY_GUIDANCE} Do not start message with [pi-hydra ${head}].</system-reminder>`;
 }
 
 /**
@@ -633,7 +605,7 @@ export function buildObservationEnvelope(
 function toolCompletionGuidance(head: string, tools: string[] | undefined, options: ObservationProtocolOptions): string {
 	return `${hydraSnapshot(tools, options.activeHeads)} You may use ${toolAllowance(tools)} to check facts or do the work this head's instructions ask for. The main assistant does not see your tool calls or their results. The hydra action complete_observation is always available. manage_heads is available only if hydra is among your allowed tools. ${REPORTING_GUIDANCE}${actingDeliveryContext(options.deliveryContext)}
 
-${MANAGEMENT_NOTE} When finished, call hydra exactly once with action "complete_observation", with no other tool calls in that turn. Use delivery "none" and message "" when there is nothing to report. Otherwise, message must contain your feedback; keep it short, ideally under 240 characters.${endConditionNote(options.endsWhen, "also pass done: true")} ${OBSERVER_DELIVERY_GUIDANCE} Do not start message with [pi-hydra ${head}]. Successfully removing your own head ends this check; do not call complete_observation afterward.`;
+${MANAGEMENT_NOTE} When finished, call hydra exactly once with action "complete_observation", with no other tool calls in that turn. Use delivery "none" and message "" when there is nothing to report. Otherwise, message must contain your feedback; keep it short, ideally under 240 characters. ${OBSERVER_DELIVERY_GUIDANCE} Do not start message with [pi-hydra ${head}]. Successfully removing your own head ends this check; do not call complete_observation afterward.`;
 }
 
 export interface HeadCatalog {
@@ -654,20 +626,6 @@ export function sanitizeHeadSet(requested: string[], catalog: HeadCatalog): { he
 	const unknown = requested.filter((name) => !catalog.exists(name));
 	const diagnostic = known.find((name) => catalog.isDiagnostic(name));
 	return { heads: diagnostic ? [diagnostic] : [...new Set(known)], unknown };
-}
-
-/**
- * Reads the saved head list, whichever of the three shapes it is in. `lenses`
- * and `lens` are what older sessions wrote before the rename.
- *
- * An empty list is respected as "the user turned everything off". Null means
- * nothing was saved at all, which is a different thing and is treated
- * differently by the caller.
- */
-/** What an add call can carry beyond the head's name. */
-export interface AddedHead {
-	withoutFile?: { instructions: string; tools: string[] | undefined };
-	endsWhen?: string;
 }
 
 // What hydra can execute for a head: the seven standard tools plus its own.
@@ -736,53 +694,32 @@ export function headToolBlockMessage(head: string, mismatch: HeadToolMismatch, s
 }
 
 /**
- * The saved `added` record. An entry the add call could not have produced is
- * damaged: it is not repaired, and its head is not restored at all, not even
- * from a head file of the same name. Repairing could, for example, turn a
- * broken tool list into "all tools".
+ * Hydra 0.1.1 and 0.1.2 saved an `added` record for heads that end on a
+ * condition and for heads without a file, which always had one. Hydra no
+ * longer supports such heads, and restoring one would make a head that was
+ * meant to end check forever, so the heads it names are left out. A record
+ * that is not a record does not say which heads it is about, so then none of
+ * the saved heads are trusted.
  */
-export function savedAddedHeads(config: { heads?: unknown; added?: unknown }): { added: Record<string, AddedHead>; damaged: string[] } {
-	// A record that is there but not a record says nothing about any saved
-	// head, so none of them can be trusted to be a plain head file.
-	if (config.added !== undefined && plainObject(config.added) === null) {
-		return { added: {}, damaged: savedHeadList(config) ?? [] };
-	}
-	const added: Record<string, AddedHead> = {};
-	const damaged: string[] = [];
-	for (const [name, value] of Object.entries(plainObject(config.added) ?? {})) {
-		const head = isValidHeadName(name) ? savedAddedHead(value) : null;
-		if (head === null) damaged.push(name);
-		else added[name] = head;
-	}
-	return { added, damaged };
+export function savedHeadsThatEnded(config: { heads?: unknown; lenses?: unknown; lens?: unknown; added?: unknown }): string[] {
+	if (config.added === undefined) return [];
+	const saved = savedHeadList(config) ?? [];
+	const added = plainObject(config.added);
+	return added === null ? saved : saved.filter((name) => Object.hasOwn(added, name));
 }
 
 function plainObject(value: unknown): Record<string, unknown> | null {
 	return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
-function savedAddedHead(value: unknown): AddedHead | null {
-	const entry = plainObject(value);
-	const text = (value: unknown) => (typeof value === "string" && value.trim().length > 0 ? value : null);
-	if (entry === null) return null;
-	const head: AddedHead = {};
-	if (entry.endsWhen !== undefined) {
-		const endsWhen = text(entry.endsWhen);
-		if (endsWhen === null) return null;
-		head.endsWhen = endsWhen;
-	}
-	if (entry.withoutFile !== undefined) {
-		const withoutFile = plainObject(entry.withoutFile);
-		const instructions = text(withoutFile?.instructions);
-		const tools = withoutFile?.tools;
-		const toolsValid = tools === undefined || (Array.isArray(tools) && tools.every((tool) => EXECUTABLE_TOOL_NAMES.includes(tool)));
-		// A head without a file always has an end; one without is not something an add call makes.
-		if (instructions === null || !toolsValid || head.endsWhen === undefined) return null;
-		head.withoutFile = { instructions, tools: tools as string[] | undefined };
-	}
-	return head.withoutFile || head.endsWhen !== undefined ? head : null;
-}
-
+/**
+ * Reads the saved head list, whichever of the three shapes it is in. `lenses`
+ * and `lens` are what older sessions wrote before the rename.
+ *
+ * An empty list is respected as "the user turned everything off". Null means
+ * nothing was saved at all, which is a different thing and is treated
+ * differently by the caller.
+ */
 export function savedHeadList(config: { heads?: unknown; lenses?: unknown; lens?: unknown }): string[] | null {
 	if (Array.isArray(config.heads)) {
 		return config.heads.filter((name): name is string => typeof name === "string");

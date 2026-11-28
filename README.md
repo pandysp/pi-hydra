@@ -98,7 +98,7 @@ Tool permissions are intentionally explicit in their meaning:
 - use `tools: []` for a judging head with no executable tools;
 - use `tools: read, grep, find, ls` for a reading head, which can search the project but change nothing; it needs `grep`, `find` and `ls` switched on in pi ([Tools](docs/heads.md#tools)).
 
-The main assistant can also add a head for a moment, without a file: for one check (`lifetime: "once"`) or until a condition is met (`ends_when`). See [Heads for a moment](docs/heads.md#heads-for-a-moment).
+The main assistant can also add a head for a moment, without a file, for one check (`lifetime: "once"`). See [Heads for a moment](docs/heads.md#heads-for-a-moment).
 
 hydra can execute Pi's standard read, bash, edit, write, grep, find, and ls tools plus its own `hydra` tool. It cannot execute arbitrary MCP or other-extension tools. See [Writing heads](docs/heads.md) for the complete format and examples.
 

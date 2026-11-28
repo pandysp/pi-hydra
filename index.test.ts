@@ -629,7 +629,7 @@ describe("file changes by a head", () => {
 	});
 });
 
-describe("heads with an end: once and ends_when", () => {
+describe("heads with an end: lifetime once", () => {
 	const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 	const headFiles = (h: { cwd: string }) => [join(h.cwd, ".pi", "hydra"), join(h.cwd, "agent", "hydra")].flatMap((dir) => (existsSync(dir) ? readdirSync(dir) : []));
 	const findings = (value: object) => answer([text(JSON.stringify(value))]);
@@ -654,16 +654,16 @@ describe("heads with an end: once and ends_when", () => {
 	it("the footer shows a one-off head from the add until its check is done", async () => {
 		const h = await harness({ heads: [] });
 		const footer = () => vi.mocked(h.ctx.ui.setStatus).mock.calls.at(-1)?.[1];
-		await h.hydraTool({ action: "manage_heads", operation: "add", head: "reviewer", ends_when: "the commit lands", instructions: "Review.", tools: [] });
+		await h.hydraTool({ action: "manage_heads", operation: "add", head: "critic" });
 		await h.hydraTool({ action: "manage_heads", operation: "add", head: "cache-check", lifetime: "once", instructions: "Check.", tools: [] });
-		expect(footer()).toBe("hydra: reviewer+cache-check (once) | (no obs yet)");
+		expect(footer()).toBe("hydra: critic+cache-check (once) | (no obs yet)");
 		let finish!: (message: AssistantMessage) => void;
 		await h.observe(noop(), new Promise<AssistantMessage>((resolve) => { finish = resolve; }));
 		await h.waitCalls(1);
-		expect(footer()).toContain("hydra:reviewer+cache-check (once) ");
+		expect(footer()).toContain("hydra:critic+cache-check (once) ");
 		finish(noop());
 		await h.waitCalls(2);
-		await vi.waitFor(() => expect(footer()).toMatch(/^hydra:reviewer hit .*\(2 obs\)$/));
+		await vi.waitFor(() => expect(footer()).toMatch(/^hydra:critic hit .*\(2 obs\)$/));
 	});
 
 	it("the reply to adding a one-off and /hydra-heads list it with the other heads", async () => {
@@ -761,10 +761,9 @@ describe("heads with an end: once and ends_when", () => {
 	it.each([
 		["instructions under a head file's name", { head: "critic", lifetime: "once", instructions: "x" }, "is already a head's name"],
 		["once for an active head", { head: "critic", lifetime: "once" }, "already active"],
-		["ends_when for an active head", { head: "critic", ends_when: "x" }, "already active"],
 		["an unknown head file", { head: "ghost", lifetime: "once" }, 'Unknown head "ghost"'],
-		["a head without a file and without an end", { head: "fresh", instructions: "x" }, "needs an end"],
-		["once with ends_when", { head: "fresh", lifetime: "once", instructions: "x", ends_when: "y" }, "cannot take ends_when"],
+		["a head without a file and without a lifetime", { head: "fresh", instructions: "x" }, 'instructions need lifetime "once"'],
+		["a head without a file that keeps checking", { head: "fresh", lifetime: "ongoing", instructions: "x" }, 'instructions need lifetime "once"'],
 		["tools for a head file", { head: "critic", lifetime: "once", tools: ["read"] }, "tools is only for a head without a file"],
 		["a diagnostic head with a lifetime", { head: "test", lifetime: "once" }, "diagnostic head"],
 	])("rejects %s and changes nothing", async (_case, fields, error) => {
@@ -819,30 +818,11 @@ describe("heads with an end: once and ends_when", () => {
 		expect(h.pi.sendMessage).not.toHaveBeenCalled();
 	});
 
-	it.each(["openai-codex-responses", "openai-responses"] as const)("%s: a judging head with ends_when gets its condition in the split envelope and ends through the findings JSON", async (api) => {
-		const h = await harness({ heads: [], api });
-		await h.hydraTool({ action: "manage_heads", operation: "add", head: "refactor-review", instructions: "Review.", tools: [], ends_when: "the refactor is committed" });
-		await h.observe(findings({ findings: [], done: true }));
-		await h.waitCalls(1);
-		const input = (h.payloads[0] as { input: { role?: string; content?: unknown }[] }).input;
-		const developer = input.filter((item) => item.role === "developer").map((item) => JSON.stringify(item.content)).join("");
-		expect(developer).toContain("This head ends when: the refactor is committed");
-		expect(h.configs().at(-1)).toEqual({ heads: [] });
-	});
-
-	it("anthropic: an acting head with ends_when ends through its JSON decision", async () => {
-		const h = await harness({ heads: [] });
-		await h.hydraTool({ action: "manage_heads", operation: "add", head: "refactor-review", instructions: "Review.", tools: ["read"], ends_when: "the refactor is committed" });
-		await h.observe(answer([text('{"action":"steer","reason":"r","message":"FINAL","done":true}')]));
-		await h.waitCalls(1);
-		expect(JSON.stringify(h.payloads[0])).toContain("This head ends when: the refactor is committed. If that is true now, add \\\"done\\\": true to the JSON object");
-		expect(h.steers().some((message) => message.includes("FINAL"))).toBe(true);
-		expect(h.configs().at(-1)).toEqual({ heads: [] });
-		expect(h.calls()[0].doneIgnored).toBeUndefined();
-	});
-
-	const addWatcher = (h: Awaited<ReturnType<typeof harness>>, instructions = "OLD") =>
-		h.hydraTool({ action: "manage_heads", operation: "add", head: "watcher", ends_when: "the task is committed", instructions, tools: [] });
+	// A second head file, so a test can add a head that is not active yet.
+	const addWatcher = (h: Awaited<ReturnType<typeof harness>>) => {
+		writeFileSync(join(h.cwd, ".pi", "hydra", "watcher.md"), "---\nname: watcher\ndescription: Watches\ntools: []\n---\nWatch the work.\n");
+		return h.hydraTool({ action: "manage_heads", operation: "add", head: "watcher" });
+	};
 
 	it("a cancelled run that ends with nothing to review drops its one-off with a warning, so it never starts in a later run", async () => {
 		const h = await harness({ heads: [] });
@@ -1005,19 +985,18 @@ describe("heads with an end: once and ends_when", () => {
 		expect(h.calls().map((call) => call.head)).toEqual(["critic"]);
 	});
 
-	it("refuses to add a head again while its previous check is still running, so an old done cannot end the new one", async () => {
+	it("refuses to add a head again while its previous check is still running, so an old answer cannot act on the new one", async () => {
 		const h = await harness({ heads: [] });
 		await addWatcher(h);
 		let respond!: (response: AssistantMessage) => void;
 		await h.observe(new Promise<AssistantMessage>((resolve) => { respond = resolve; }));
 		await vi.waitFor(() => expect(h.transport).toHaveBeenCalledTimes(1));
 		await h.hydraTool({ action: "manage_heads", operation: "remove", head: "watcher" });
-		await expect(addWatcher(h, "NEW")).rejects.toThrow("still finishing a check");
+		await expect(addWatcher(h)).rejects.toThrow("still finishing a check");
 		await expect(h.hydraTool({ action: "manage_heads", operation: "add", head: "critic" })).resolves.toBeDefined();
-		respond(findings({ findings: [], done: true }));
+		respond(noop());
 		await h.waitCalls(1);
-		expect(h.calls()[0].doneIgnored).toBe(true);
-		await addWatcher(h, "NEW");
+		await addWatcher(h);
 		expect(h.configs().at(-1)?.heads).toEqual(["critic", "watcher"]);
 	});
 
@@ -1054,46 +1033,35 @@ describe("heads with an end: once and ends_when", () => {
 		expect(target.notify).not.toHaveBeenCalledWith(expect.anything(), "warning");
 	});
 
+	const notRestored = (heads: string) =>
+		`hydra: Hydra no longer supports heads that end on a condition, so these saved heads were not restored: ${heads}. Add them again if you still want them.`;
+
+	it("does not restore heads that 0.1.1 or 0.1.2 saved to end on a condition, warns once, and restores the others", async () => {
+		const setup = await harness({ heads: [] });
+		writeFileSync(join(setup.cwd, ".pi", "hydra", "quality.md"), "---\nname: quality\ndescription: Plain head\ntools: []\n---\nCheck quality.\n");
+		const sm = SessionManager.inMemory(setup.cwd);
+		// The shape those versions wrote: a head file that ends on a condition, and a head without a file.
+		sm.appendCustomEntry("hydra-config", {
+			heads: ["critic", "refactor-review", "quality"],
+			added: {
+				critic: { endsWhen: "the auth PR is merged" },
+				"refactor-review": { withoutFile: { instructions: "Review each step.", tools: [] }, endsWhen: "the refactor is committed" },
+			},
+		});
+		const h = await harness({ resume: { cwd: setup.cwd, sm } });
+		expect(h.notify.mock.calls.filter(([, level]) => level === "warning")).toEqual([[notRestored("critic, refactor-review"), "warning"]]);
+		await h.observe(noop());
+		await h.waitCalls(1);
+		expect(h.calls().map((call) => call.head)).toEqual(["quality"]);
+		expect(JSON.stringify(h.payloads)).not.toMatch(/Review each step|the auth PR is merged/);
+	});
+
 	it.each([null, [], "broken"])("a saved record of added heads that is %j restores none of the saved heads, not even from a head file", async (added) => {
 		const setup = await harness({ heads: [] });
 		const sm = SessionManager.inMemory(setup.cwd);
 		sm.appendCustomEntry("hydra-config", { heads: ["critic"], added });
 		const h = await harness({ resume: { cwd: setup.cwd, sm } });
-		expect(h.notify).toHaveBeenCalledWith("hydra: saved head is damaged and was not restored: critic", "warning");
-		await h.observe(noop());
-		await settle();
-		expect(h.transport).not.toHaveBeenCalled();
-	});
-
-	it("a head that says done while a diagnostic head runs does not come back when the diagnostic ends", async () => {
-		const h = await harness({ heads: [] });
-		await h.hydraTool({ action: "manage_heads", operation: "add", head: "critic", ends_when: "DONE" });
-		let respond!: (response: AssistantMessage) => void;
-		await h.observe(new Promise<AssistantMessage>((resolve) => { respond = resolve; }));
-		await vi.waitFor(() => expect(h.transport).toHaveBeenCalledTimes(1));
-		const command = vi.mocked(h.pi.registerCommand).mock.calls.find(([name]) => name === "hydra-heads")![1] as unknown as { handler: (args: string, ctx: unknown) => Promise<void> };
-		await command.handler("test", h.ctx);
-		respond(findings({ findings: [], done: true }));
-		await h.waitCalls(1);
-		expect(h.steers().some((message) => message.includes("has ended"))).toBe(true);
-		await h.observe(answer([tool("hydra", { action: "complete_observation", delivery: "none", message: "" })], "toolUse"));
-		await h.waitCalls(2);
-		expect(h.configs().at(-1)).toEqual({ heads: [] });
-		await h.observe(noop());
-		await settle();
-		expect(h.calls().map((call) => call.head)).toEqual(["critic", "test"]);
-	});
-
-	it.each([
-		["no end", { withoutFile: { instructions: "x" } }],
-		["tools that are not a list", { withoutFile: { instructions: "x", tools: "read" }, endsWhen: "y" }],
-		["a tool Hydra cannot run", { withoutFile: { instructions: "x", tools: ["imaginary-mcp"] }, endsWhen: "y" }],
-	])("does not restore a saved head with %s, not even from a head file of the same name, and says so", async (_case, saved) => {
-		const setup = await harness({ heads: [] });
-		const sm = SessionManager.inMemory(setup.cwd);
-		sm.appendCustomEntry("hydra-config", { heads: ["critic"], added: { critic: saved } });
-		const h = await harness({ resume: { cwd: setup.cwd, sm } });
-		expect(h.notify).toHaveBeenCalledWith("hydra: saved head is damaged and was not restored: critic", "warning");
+		expect(h.notify).toHaveBeenCalledWith(notRestored("critic"), "warning");
 		await h.observe(noop());
 		await settle();
 		expect(h.transport).not.toHaveBeenCalled();
@@ -1102,23 +1070,23 @@ describe("heads with an end: once and ends_when", () => {
 	it.each([
 		["autostart", { autostart: true }, undefined],
 		["a launch flag", { flag: "critic" }, { heads: ["critic"] }],
-	] as const)("going back to before any saved set with %s gives the starting head without the end condition added later", async (_case, launch, saved) => {
+	] as const)("going back to before any saved set with %s gives the starting head again, without the set chosen later", async (_case, launch, saved) => {
 		const setup = await harness({ heads: [] });
 		const sm = SessionManager.inMemory(setup.cwd);
 		const beforeConfig = sm.appendCustomEntry("anchor", {});
 		const h = await harness({ resume: { cwd: setup.cwd, sm }, ...launch });
 		await h.hydraTool({ action: "manage_heads", operation: "remove", head: "critic" });
-		await h.hydraTool({ action: "manage_heads", operation: "add", head: "critic", ends_when: "OLD BRANCH CONDITION" });
+		await addWatcher(h);
 		sm.branch(beforeConfig);
 		await h.emit({ type: "session_tree" } as ExtensionEvent);
 		// Autostart heads are never saved; a flag-chosen set is.
 		expect(h.configs().at(-1)).toEqual(saved);
 		await h.emit({ type: "agent_start" });
 		await h.observe();
-		await h.observe(findings({ findings: [], done: true }));
+		await h.observe(noop());
 		await h.waitCalls(1);
-		expect(JSON.stringify(h.payloads)).not.toContain("OLD BRANCH CONDITION");
-		expect(h.steers().some((message) => message.includes("has ended"))).toBe(false);
+		await settle();
+		expect(h.calls().map((call) => call.head)).toEqual(["critic"]);
 	});
 
 	it("going back to before any saved set with a launch flag that matches nothing leaves no head from the branch left behind", async () => {
@@ -1152,11 +1120,15 @@ describe("heads with an end: once and ends_when", () => {
 		expect(h.transport).not.toHaveBeenCalled();
 	});
 
-	it("codex: a head without ends_when that says done through complete_observation keeps running", async () => {
+	it("codex: a head that sends done in complete_observation gets the error for a field the tool does not know, and finishes on its next turn", async () => {
 		const h = await harness({ api: "openai-codex-responses", tools: "read" });
-		await h.observe(answer([tool("hydra", { action: "complete_observation", delivery: "steer", message: "FINDING", done: true })], "toolUse"));
+		await h.observe(
+			answer([tool("hydra", { action: "complete_observation", delivery: "steer", message: "FINDING", done: true })], "toolUse"),
+			answer([tool("hydra", { action: "complete_observation", delivery: "steer", message: "FINDING" })], "toolUse"),
+		);
 		await h.waitCalls(1);
-		expect(h.calls()[0].doneIgnored).toBe(true);
+		expect(JSON.stringify(h.payloads[1])).toMatch(/done: schema is false.*must not have additional properties/);
+		expect(h.calls()[0]).toMatchObject({ action: "steer", iterations: 2 });
 		expect(h.configs().at(-1)?.heads).toEqual(["critic"]);
 		expect(h.steers()).toEqual(["[pi-hydra critic] FINDING"]);
 	});
@@ -1174,8 +1146,7 @@ describe("heads with an end: once and ends_when", () => {
 
 	it.each([
 		["remove with lifetime", { operation: "remove", head: "critic", lifetime: "once" }, "manage_heads remove does not accept lifetime"],
-		["remove with ends_when", { operation: "remove", head: "critic", ends_when: "x" }, "manage_heads remove does not accept ends_when"],
-		["manage_heads with done", { operation: "add", head: "critic", done: true }, "manage_heads does not accept done"],
+		["remove with instructions", { operation: "remove", head: "critic", instructions: "x" }, "manage_heads remove does not accept instructions"],
 	])("the tool rejects %s and changes nothing", async (_case, fields, error) => {
 		const h = await harness();
 		const configsBefore = h.configs().length;
@@ -1183,8 +1154,8 @@ describe("heads with an end: once and ends_when", () => {
 		expect(h.configs()).toHaveLength(configsBefore);
 	});
 
-	it.each(["anthropic-messages", "openai-codex-responses", "openai-responses"] as const)("%s: handoffs of one-off heads never mention done; acting heads with ends_when get the condition", async (api) => {
-		const h = await harness({ heads: [], api });
+	it.each(["anthropic-messages", "openai-codex-responses", "openai-responses"] as const)("%s: handoffs of one-off and ongoing heads never mention done", async (api) => {
+		const h = await harness({ heads: [], api, tools: "read" });
 		const finish = api === "anthropic-messages"
 			? answer([text('{"action":"noop","reason":"","message":""}')])
 			: answer([tool("hydra", { action: "complete_observation", delivery: "none", message: "" })], "toolUse");
@@ -1192,116 +1163,27 @@ describe("heads with an end: once and ends_when", () => {
 		await h.observe(finish);
 		await h.waitCalls(1);
 		expect(JSON.stringify(h.payloads[0])).not.toMatch(/This head ends when|leave done out/);
-		await h.hydraTool({ action: "manage_heads", operation: "add", head: "watcher", instructions: "Review.", tools: ["read"], ends_when: "the task is committed" });
+		await h.hydraTool({ action: "manage_heads", operation: "add", head: "critic" });
 		await h.observe(finish);
 		await h.waitCalls(2);
-		expect(JSON.stringify(h.payloads[1])).toContain("This head ends when: the task is committed");
+		expect(h.calls()[1].head).toBe("critic");
+		expect(JSON.stringify(h.payloads[1])).not.toMatch(/This head ends when|leave done out/);
 	});
 
-	it("a head file with ends_when survives a resume, delivers its findings before the end notice, and makes no call after", async () => {
-		const first = await harness({ heads: [] });
-		await first.hydraTool({ action: "manage_heads", operation: "add", head: "critic", ends_when: "the auth PR is merged" });
-		const h = await harness({ resume: { cwd: first.cwd, sm: first.sm } });
-		await h.observe(findings({ findings: [] }));
-		await h.waitCalls(1);
-		expect(JSON.stringify(h.payloads[0])).toContain("This head ends when: the auth PR is merged");
-		await h.observe(findings({ findings: [{ action: "steer", reason: "r", message: "MERGED-FINDING" }], done: true }));
-		await h.waitCalls(2);
-		const steers = h.steers();
-		expect(steers.findIndex((m) => m.includes("MERGED-FINDING"))).toBeLessThan(steers.findIndex((m) => m.includes("has ended")));
-		await h.observe();
-		await settle();
-		expect(h.transport).toHaveBeenCalledTimes(2);
-	});
-
-	it("a head without a file and with ends_when checks every response until it says done, then ends", async () => {
-		const h = await harness({ heads: [] });
-		const filesBefore = headFiles(h);
-		await h.hydraTool({ action: "manage_heads", operation: "add", head: "refactor-review", instructions: "Review each step.", tools: [], ends_when: "the refactor is committed" });
-		expect(h.configs().at(-1)).toEqual({
-			heads: ["refactor-review"],
-			added: { "refactor-review": { withoutFile: { instructions: "Review each step.", tools: [] }, endsWhen: "the refactor is committed" } },
-		});
-		await h.observe(findings({ findings: [] }));
-		await h.waitCalls(1);
-		expect(JSON.stringify(h.payloads[0])).toContain("This head ends when: the refactor is committed. If that is true now, add \\\"done\\\": true to the JSON object");
-		await h.observe(findings({ findings: [{ action: "steer", reason: "r", message: "LAST-FINDING" }], done: true }));
-		await h.waitCalls(2);
-		const steers = h.steers();
-		const finding = steers.findIndex((message) => message.includes("LAST-FINDING"));
-		const ended = steers.findIndex((message) => message.includes("[pi-hydra refactor-review] automatic notice: done, so this head has ended. It was to end when: the refactor is committed"));
-		expect(finding).toBeGreaterThanOrEqual(0);
-		expect(ended).toBeGreaterThan(finding);
-		expect(h.configs().at(-1)).toEqual({ heads: [] });
-		await h.observe();
-		await settle();
-		expect(h.transport).toHaveBeenCalledTimes(2);
-		expect(headFiles(h)).toEqual(filesBefore);
-	});
-
-	it("brings a head without a file and its end condition back on resume", async () => {
-		const first = await harness({ heads: [] });
-		await first.hydraTool({ action: "manage_heads", operation: "add", head: "refactor-review", instructions: "Review each step.", tools: [], ends_when: "the refactor is committed" });
-		const resumed = await harness({ resume: { cwd: first.cwd, sm: first.sm } });
-		await resumed.observe(findings({ findings: [] }));
-		await resumed.waitCalls(1);
-		const payload = JSON.stringify(resumed.payloads[0]);
-		expect(payload).toContain("HEAD INSTRUCTIONS: Review each step.");
-		expect(payload).toContain("This head ends when: the refactor is committed");
-	});
-
-	it("a head file with ends_when ends the same way and its file stays untouched", async () => {
-		const h = await harness({ heads: [] });
-		const file = join(h.cwd, ".pi", "hydra", "critic.md");
-		const before = readFileSync(file, "utf8");
-		const reply = await h.hydraTool({ action: "manage_heads", operation: "add", head: "critic", ends_when: "the auth PR is merged" });
-		expect(reply.content[0].text).toContain("Added critic until the auth PR is merged — why");
-		await h.observe(findings({ findings: [], done: true }));
-		await h.waitCalls(1);
-		expect(h.configs().at(-1)).toEqual({ heads: [] });
-		expect(readFileSync(file, "utf8")).toBe(before);
-	});
-
-	it("codex: an acting head with ends_when ends through complete_observation", async () => {
-		const h = await harness({ heads: [], api: "openai-codex-responses" });
-		await h.hydraTool({ action: "manage_heads", operation: "add", head: "refactor-review", instructions: "Review.", tools: ["read"], ends_when: "the refactor is committed" });
-		await h.observe(answer([tool("hydra", { action: "complete_observation", delivery: "none", message: "", done: true })], "toolUse"));
-		await h.waitCalls(1);
-		expect(JSON.stringify(h.payloads[0])).toContain("If that is true now, also pass done: true");
-		expect(JSON.parse(h.calls()[0].rawResponse ?? "{}")).toMatchObject({ action: "complete_observation", done: true });
-		expect(h.configs().at(-1)).toEqual({ heads: [] });
-		expect(h.calls()[0].doneIgnored).toBeUndefined();
-	});
-
-	it("a head without ends_when that says done keeps running, and its record says the done was ignored", async () => {
+	it("a judging head that says done next to its findings keeps running: done is ignored like any other key", async () => {
 		const h = await harness();
 		await h.observe(findings({ findings: [{ action: "steer", reason: "r", message: "STILL-HERE" }], done: true }));
 		await h.waitCalls(1);
-		expect(h.calls()[0].doneIgnored).toBe(true);
+		expect(h.calls()[0]).toMatchObject({ action: "steer", judgeErrorKind: undefined });
 		expect(h.steers().some((message) => message.includes("STILL-HERE"))).toBe(true);
 		expect(h.steers().some((message) => message.includes("has ended"))).toBe(false);
 		expect(JSON.stringify(h.payloads[0])).not.toContain("This head ends when");
 		expect(JSON.stringify(h.payloads[0])).not.toMatch(/"done"|done: true/);
 		await h.observe(noop());
 		await h.waitCalls(2);
+		expect(h.configs().at(-1)?.heads).toEqual(["critic"]);
 	});
 
-	it("shows a head without a file in completions, keeps it through discovery, and removes it by name", async () => {
-		const h = await harness({ heads: [] });
-		await h.hydraTool({ action: "manage_heads", operation: "add", head: "refactor-review", instructions: "Review.", tools: [], ends_when: "done" });
-		const command = vi.mocked(h.pi.registerCommand).mock.calls.find(([name]) => name === "hydra-heads")?.[1] as unknown as { getArgumentCompletions: (prefix: string) => { label: string }[] };
-		expect(command.getArgumentCompletions("ref").map((item) => item.label)).toEqual(["refactor-review (no file)"]);
-		// A head file of the same name appears: the head without a file keeps running.
-		writeFileSync(join(h.cwd, ".pi", "hydra", "refactor-review.md"), "---\nname: refactor-review\ndescription: x\n---\nFILE INSTRUCTIONS\n");
-		await h.emit({ type: "agent_start" });
-		await h.observe(); // the run's first response, reviewed by the previous run's end
-		await h.observe(findings({ findings: [] }));
-		await h.waitCalls(1);
-		expect(JSON.stringify(h.payloads[0])).toContain("HEAD INSTRUCTIONS: Review.");
-		expect(h.notify).toHaveBeenCalledWith(expect.stringContaining('head file "refactor-review" is ignored'), "warning");
-		await h.hydraTool({ action: "manage_heads", operation: "remove", head: "refactor-review" });
-		expect(h.configs().at(-1)).toEqual({ heads: [] });
-	});
 });
 
 describe("heads and the main assistant's tools", () => {

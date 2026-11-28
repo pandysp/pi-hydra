@@ -13,8 +13,8 @@
  * the gateway, built per call in index.ts.
  */
 import { dirname, join } from "node:path";
-import { parseHeadFile, sanitizeHeadSet, savedAddedHeads, savedHeadList } from "./utils.ts";
-import type { AddedHead, HeadDefinition, HydraConfig } from "./utils.ts";
+import { parseHeadFile, sanitizeHeadSet, savedHeadList, savedHeadsThatEnded } from "./utils.ts";
+import type { HeadDefinition, HydraConfig } from "./utils.ts";
 
 // Diagnostic heads force a fixed decision so the delivery pipeline can be
 // smoke-tested end-to-end. Accepted by /hydra-heads but hidden from its
@@ -23,9 +23,7 @@ export const DIAGNOSTIC_PROMPTS = {
 	test: `<system-reminder>Developer integration test for the hydra framework. This is not a real review. Call the hydra tool exactly once with action "complete_observation", delivery "steer", and message "hydra test head fired (e2e pipeline verified)". Do nothing else.</system-reminder>`,
 } as const;
 
-// "call" is a head added by a hydra call without a file. It exists only while
-// it is active; the saved config is what brings it back on resume.
-export type DiscoveredHead = HeadDefinition & { source: "user" | "project" | "call" };
+export type DiscoveredHead = HeadDefinition & { source: "user" | "project" };
 
 
 export interface HeadRegistryGateway {
@@ -50,9 +48,6 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
 
 export class HeadRegistry {
 	private heads = new Map<string, DiscoveredHead>();
-	// What add calls said about active heads: instructions for a head without
-	// a file, an end condition, or both. Entries leave with their head.
-	private added = new Map<string, AddedHead>();
 	// The active head set: one observation fans out per head, in parallel.
 	// Either a single diagnostic head or any number of product heads; the
 	// two never mix, since the diagnostics' one-shot revert restores
@@ -144,11 +139,6 @@ export class HeadRegistry {
 			merged.set(name, head);
 		}
 		this.heads = merged;
-		for (const name of this.added.keys()) {
-			if (this.added.get(name)?.withoutFile && merged.has(name)) {
-				gateway.warnOnce(`hydra: head file "${name}" is ignored while the head of that name added without a file is active`);
-			}
-		}
 
 		// Announce project heads once per distinct discovery result, not on
 		// every rediscovery (which runs at each agent_start and tool call).
@@ -187,40 +177,19 @@ export class HeadRegistry {
 	}
 
 	exists(name: string): boolean {
-		return this.heads.has(name) || this.withoutFile(name) !== undefined || name in DIAGNOSTIC_PROMPTS;
+		return this.heads.has(name) || name in DIAGNOSTIC_PROMPTS;
 	}
 
 	names(): string[] {
-		const withoutFile = [...this.added.keys()].filter((name) => this.withoutFile(name) !== undefined);
-		return [...new Set([...this.heads.keys(), ...withoutFile])].sort();
+		return [...this.heads.keys()].sort();
 	}
 
-	// A head added without a file wins over a file that appears later under
-	// its name, until it leaves the active set.
 	get(name: string): DiscoveredHead | undefined {
-		return this.withoutFile(name) ?? this.heads.get(name);
-	}
-
-	private withoutFile(name: string): DiscoveredHead | undefined {
-		const call = this.added.get(name)?.withoutFile;
-		if (!call) return undefined;
-		const firstLine = call.instructions.split("\n")[0];
-		return {
-			name,
-			description: `no file: ${firstLine.length > 80 ? `${firstLine.slice(0, 80)}…` : firstLine}`,
-			tools: call.tools,
-			prompt: call.instructions,
-			source: "call",
-		};
+		return this.heads.get(name);
 	}
 
 	list(): DiscoveredHead[] {
 		return this.names().map((name) => this.get(name)).filter((head): head is DiscoveredHead => head !== undefined);
-	}
-
-	/** The condition after which this active head ends itself, if it has one. */
-	endsWhen(name: string): string | undefined {
-		return this.added.get(name)?.endsWhen;
 	}
 
 	isActive(name: string): boolean {
@@ -250,30 +219,17 @@ export class HeadRegistry {
 		if (!headsList.some((name) => name in DIAGNOSTIC_PROMPTS)) {
 			this.productHeads = headsList;
 		}
-		// What an add call said lives only while its head is in the set (or
-		// waits behind a diagnostic to come back).
-		const kept = new Set([...this.activeHeads, ...this.productHeads]);
-		for (const name of [...this.added.keys()]) {
-			if (!kept.has(name)) this.added.delete(name);
-		}
 	}
 
 	private savedConfig(): HydraConfig {
-		const added = this.activeHeads.filter((name) => this.added.has(name));
-		return added.length === 0
-			? { heads: this.activeHeads }
-			: { heads: this.activeHeads, added: Object.fromEntries(added.map((name) => [name, this.added.get(name) as AddedHead])) };
+		return { heads: this.activeHeads };
 	}
 
 	/**
-	 * Activates one head as an add call describes it. The caller has already
-	 * checked the call against the rules (names, lifetimes, active state).
+	 * Activates one head file. The caller has already checked the call against
+	 * the rules (names, lifetimes, active state).
 	 */
-	addHead(gateway: HeadRegistryGateway, name: string, added: AddedHead) {
-		// A plain add of a head file has nothing to remember beyond its name.
-		if (added.withoutFile !== undefined || added.endsWhen !== undefined) {
-			this.added.set(name, added);
-		}
+	addHead(gateway: HeadRegistryGateway, name: string) {
 		if (!this.setHeadSet(gateway, [...this.activeHeads, name])) {
 			throw new Error(`hydra: could not activate "${name}"`);
 		}
@@ -302,11 +258,9 @@ export class HeadRegistry {
 
 	/**
 	 * Takes one head out of the active set; removing the last one empties it
-	 * on purpose. A head that ends while a diagnostic holds the set also
-	 * leaves the set the diagnostic returns to, so it does not come back.
+	 * on purpose.
 	 */
 	removeHead(gateway: HeadRegistryGateway, name: string) {
-		this.productHeads = this.productHeads.filter((product) => product !== name);
 		const remaining = this.activeHeads.filter((active) => active !== name);
 		if (remaining.length > 0) {
 			this.setHeadSet(gateway, remaining);
@@ -328,12 +282,14 @@ export class HeadRegistry {
 		if (saved === null) {
 			return;
 		}
-		const { added, damaged } = savedAddedHeads(config);
-		if (damaged.length > 0) {
-			gateway.notify(`hydra: saved head is damaged and was not restored: ${damaged.join(", ")}`, "warning");
+		const ended = savedHeadsThatEnded(config);
+		if (ended.length > 0) {
+			gateway.notify(
+				`hydra: Hydra no longer supports heads that end on a condition, so these saved heads were not restored: ${ended.join(", ")}. Add them again if you still want them.`,
+				"warning",
+			);
 		}
-		this.added = new Map(Object.entries(added));
-		const next = sanitizeHeadSet(saved.filter((name) => !damaged.includes(name)), this.catalog);
+		const next = sanitizeHeadSet(saved.filter((name) => !ended.includes(name)), this.catalog);
 		if (next.unknown.length > 0) {
 			gateway.notify(`hydra: saved head no longer exists: ${next.unknown.join(", ")}`, "warning");
 		}

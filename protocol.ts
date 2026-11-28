@@ -27,21 +27,14 @@ export const hydraToolParameters = Type.Object(
 		lifetime: Type.Optional(
 			StringEnum(HEAD_LIFETIMES, {
 				description:
-					'manage_heads add only. "ongoing" (default): the head checks after each response of the main assistant until it is removed or its ends_when is met. "once": one check, which starts with your next response and sees the conversation up to this call; it runs in the background, then the head is gone and nothing is saved. Its feedback reaches you later, and if it sends none, Hydra tells you how the check ended.',
-			}),
-		),
-		ends_when: Type.Optional(
-			Type.String({
-				minLength: 1,
-				description:
-					'manage_heads add only, not with lifetime "once": a condition after which the head is no longer needed, e.g. "the refactor is committed". The head judges it at every check from the conversation, or checks it with its tools, and ends itself once it is met.',
+					'manage_heads add only. "ongoing" (default): the head checks after each response of the main assistant until it is removed. "once": one check, which starts with your next response and sees the conversation up to this call; it runs in the background, then the head is gone and nothing is saved. Its feedback reaches you later, and if it sends none, Hydra tells you how the check ended.',
 			}),
 		),
 		instructions: Type.Optional(
 			Type.String({
 				minLength: 1,
 				description:
-					'manage_heads add only: instructions for a head without a file; no file is written. Needs lifetime "once" or ends_when. Omit to use the head file named by head.',
+					'manage_heads add only: instructions for a head without a file; no file is written. Needs lifetime "once". Omit to use the head file named by head.',
 			}),
 		),
 		tools: Type.Optional(
@@ -56,12 +49,6 @@ export const hydraToolParameters = Type.Object(
 					"complete_observation only: none=nothing to report; steer=message to the main assistant without stopping it",
 			}),
 		),
-		done: Type.Optional(
-			Type.Boolean({
-				description:
-					"complete_observation only, for a head added with ends_when: true when that condition is met; the head ends after this report.",
-			}),
-		),
 		message: Type.String({
 			maxLength: 1000,
 			description:
@@ -74,11 +61,8 @@ export const hydraToolParameters = Type.Object(
 /** Where an added head's instructions come from: its file, or the call itself. */
 export type HeadSource = { kind: "file" } | { kind: "inline"; instructions: string; tools: string[] | undefined };
 
-/**
- * How long an added head lives. `once` cannot have an end condition, so the
- * type has no place to put one.
- */
-export type HeadLifetime = { kind: "ongoing"; endsWhen: string | undefined } | { kind: "once" };
+/** How long an added head lives. */
+export type HeadLifetime = { kind: "ongoing" } | { kind: "once" };
 
 export interface AddHeadParams {
 	action: "manage_heads";
@@ -102,8 +86,6 @@ export interface CompleteObservationParams {
 	action: "complete_observation";
 	delivery: ObservationDelivery;
 	message: string;
-	/** The head's end condition is met. Only heads added with ends_when act on it. */
-	done?: true;
 }
 
 export type HydraToolParams = ManageHeadsParams | CompleteObservationParams;
@@ -133,11 +115,9 @@ export interface RawHydraToolParams {
 	operation?: "add" | "remove";
 	head?: string;
 	lifetime?: HeadLifetimeName;
-	ends_when?: string;
 	instructions?: string;
 	tools?: string[];
 	delivery?: ObservationDelivery;
-	done?: boolean;
 	message: string;
 }
 
@@ -153,9 +133,9 @@ export function validateHydraToolParams(value: RawHydraToolParams): HydraToolPar
 		if (value.operation === undefined || value.head === undefined) {
 			throw new Error("manage_heads requires operation and head");
 		}
-		rejectFields(value, ["delivery", "done"], "manage_heads");
+		rejectFields(value, ["delivery"], "manage_heads");
 		if (value.operation === "remove") {
-			rejectFields(value, ["lifetime", "ends_when", "instructions", "tools"], "manage_heads remove");
+			rejectFields(value, ["lifetime", "instructions", "tools"], "manage_heads remove");
 			return { action: value.action, operation: value.operation, head: value.head, message: value.message };
 		}
 		return {
@@ -173,16 +153,8 @@ export function validateHydraToolParams(value: RawHydraToolParams): HydraToolPar
 	if (!(OBSERVATION_DELIVERIES as readonly string[]).includes(value.delivery)) {
 		throw new Error(`complete_observation delivery must be one of ${OBSERVATION_DELIVERIES.join(", ")}`);
 	}
-	rejectFields(value, ["operation", "head", "lifetime", "ends_when", "instructions", "tools"], "complete_observation");
-	if (value.done !== undefined && typeof value.done !== "boolean") {
-		throw new Error("complete_observation done must be true or false");
-	}
-	return {
-		action: value.action,
-		delivery: value.delivery,
-		message: value.message,
-		...(value.done === true && { done: true }),
-	};
+	rejectFields(value, ["operation", "head", "lifetime", "instructions", "tools"], "complete_observation");
+	return { action: value.action, delivery: value.delivery, message: value.message };
 }
 
 function headSource(value: RawHydraToolParams): HeadSource {
@@ -210,20 +182,13 @@ function headLifetime(value: RawHydraToolParams): HeadLifetime {
 	if (!(HEAD_LIFETIMES as readonly string[]).includes(lifetime)) {
 		throw new Error(`lifetime must be one of ${HEAD_LIFETIMES.join(", ")}`);
 	}
-	const endsWhen = value.ends_when?.trim();
-	if (value.ends_when !== undefined && !endsWhen) {
-		throw new Error("ends_when must not be empty");
-	}
 	if (lifetime === "once") {
-		if (endsWhen !== undefined) {
-			throw new Error('lifetime "once" ends after one check and cannot take ends_when');
-		}
 		return { kind: "once" };
 	}
-	if (value.instructions !== undefined && endsWhen === undefined) {
-		throw new Error('a head without a file needs an end: lifetime "once" or an ends_when');
+	if (value.instructions !== undefined) {
+		throw new Error('instructions need lifetime "once": a head without a file checks once. For a head that keeps checking, use a head file');
 	}
-	return { kind: "ongoing", endsWhen };
+	return { kind: "ongoing" };
 }
 
 export function hydraToolDescription(userHeadDir: string): string {
@@ -233,13 +198,12 @@ export function hydraToolDescription(userHeadDir: string): string {
 		"assistant. `manage_heads` adds or removes one head; explain every",
 		"change in `message`. An added head is either a head file (name it in",
 		"`head`) or a head without a file, described by `instructions`.",
-		"`lifetime` and `ends_when` work for both and decide how long the head",
-		'lives; a head without a file must have one of them: lifetime "once" or',
-		'an `ends_when`. Use "once" for a job (check or do something, then',
-		"report) and `ends_when` for watching over several steps. Write a head",
-		"file only for a head worth reusing in later sessions. Adding an active",
+		'`lifetime` decides how long the head lives; a head without a file needs',
+		'lifetime "once". Use "once" for a job (check or do something, then',
+		"report). For watching over several steps, use a head file; write a new",
+		"one only for a head worth reusing in later sessions. Adding an active",
 		"head or removing an inactive one changes nothing; adding an active head",
-		'with "once" or `ends_when` is an error. When a head changes',
+		'with "once" is an error. When a head changes',
 		"the active set, Hydra steers that explanation to the main assistant as",
 		"the head. Only a head, during its check, can use",
 		"`complete_observation`. Keep feedback short, ideally under 240",

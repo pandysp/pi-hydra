@@ -51,8 +51,6 @@ Each prompt combines the head's instructions with Hydra's rules:
 
 The rule for every head is "split unless measured otherwise": Anthropic and ds4 measured better combined, so every other route, including a provider added later, gets the split. ds4 [moves developer messages to the top of the prompt](providers.md#ds4), which breaks the split's cache match. On all supported routes the head's instructions start with `HEAD INSTRUCTIONS:`. Without that label, Codex heads took their own instructions, sent as a separate user message, for the user's latest request.
 
-A head added with `ends_when` is also told its condition and how to report `done`. No other head's handoff mentions `done`; the field still appears in the shared `hydra` tool definition, which has to stay identical for cache reuse.
-
 The rules for heads without tools describe what `steer` does. pi uses its own description; a host whose delivery differs passes its own, as [flue-hydra](https://github.com/pandysp/flue-hydra) does for Flue agents.
 
 The [shared feedback rules](heads.md#decisions-when-findings-land) ask heads to check evidence and consider work that may have moved on. They do not set a number of findings or favor silence. We have not measured whether the new wording reduces wrong or outdated findings.
@@ -67,14 +65,13 @@ All `openai-responses` and Codex routes use an append-only `input` merge and no 
 
 ## Heads are files
 
-A reusable head is fully defined by one Markdown file. A head added without a file is defined by its add call instead: Hydra keeps its instructions and tools only while it is active, and saves them with the active set. Discovery reads:
+A reusable head is fully defined by one Markdown file. A head added without a file is defined by its add call instead, for one check (`lifetime: "once"`): Hydra keeps its instructions and tools only until that check has finished, and saves nothing. Discovery reads:
 
 - `~/.pi/agent/hydra/*.md` for user heads;
 - the nearest ancestor `.pi/hydra/*.md` for project heads.
 
-Project heads shadow same-named user heads. Discovery runs at session start, every agent run, and every hydra tool call. Changes discovered at one of those points affect observations scheduled afterward; vanished or invalid files are pruned rather than observed with an empty instruction, and the main assistant is [told with a note](#messages-hydra-sends-for-a-head). Before each run Hydra also turns off heads that can't use their tools ([Tools](heads.md#tools)). A header key other than `name`, `description`, `tools` or `autostart` makes the file invalid, so a retired or misspelled setting is reported instead of ignored. A head file that appears under the name of an active head without a file is ignored, with a warning, until that head leaves.
-
-The active set is session state. Startup precedence is an explicit `--hydra-heads` flag, then the saved session set, then `autostart` markers for a fresh session. Navigating to another point in the conversation starts from no heads, then applies that point's saved set, or the launch default (flag, else autostart) when it has none. Nothing of the branch left behind survives: saved heads that no longer exist, a damaged saved head or a flag that matches nothing leave fewer heads, with a warning, not the old ones. Full authoring behavior belongs in [Writing heads](heads.md).
+Project heads shadow same-named user heads. Discovery runs at session start, every agent run, and every hydra tool call. Changes discovered at one of those points affect observations scheduled afterward; vanished or invalid files are pruned rather than observed with an empty instruction, and the main assistant is [told with a note](#messages-hydra-sends-for-a-head). Before each run Hydra also turns off heads that can't use their tools ([Tools](heads.md#tools)). A header key other than `name`, `description`, `tools` or `autostart` makes the file invalid, so a retired or misspelled setting is reported instead of ignored.
+The active set is session state. Startup precedence is an explicit `--hydra-heads` flag, then the saved session set, then `autostart` markers for a fresh session. Navigating to another point in the conversation starts from no heads, then applies that point's saved set, or the launch default (flag, else autostart) when it has none. Nothing of the branch left behind survives: saved heads that no longer exist, heads that Hydra 0.1.1 or 0.1.2 saved to end on a condition, or a flag that matches nothing leave fewer heads, with a warning, not the old ones. Full authoring behavior belongs in [Writing heads](heads.md).
 
 ## Per-head scheduling
 
@@ -113,7 +110,7 @@ Hydra tracks which messages are waiting and which arrived. Heads are told who re
 
 ### Messages Hydra sends for a head
 
-Hydra speaks for a head only when the head cannot: it changed the active heads (removing itself ends its turn), it reported `done` for its `ends_when` condition and was removed, it was a `once` head that ended without a message of its own, or Hydra turned it off because its file disappeared or became invalid, or because the main assistant lacks a tool it needs ([Tools](heads.md#tools)). The first three go out as that head's `steer`, through the same route and with the same timing as a head's own steer, including waking an idle main assistant, unless they come from a review of a cancelled run (see above). A head Hydra turned off goes out as a `note`: that usually happens as a run starts, where a steer would start a second prompt, and it needs no answer. Before pi's first system message Hydra sends no note at all, only the user's warning ([why](providers.md#anthropic)). Steers reach the model as user messages, so every head message starts with `[pi-hydra <head>]`, and the ones Hydra sends for a head continue with `automatic notice:`. A head reports its own changes when the main assistant needs to know them; Hydra does not announce writes.
+Hydra speaks for a head only when the head cannot: it changed the active heads (removing itself ends its turn), it was a `once` head that ended without a message of its own, or Hydra turned it off because its file disappeared or became invalid, or because the main assistant lacks a tool it needs ([Tools](heads.md#tools)). The first two go out as that head's `steer`, through the same route and with the same timing as a head's own steer, including waking an idle main assistant, unless they come from a review of a cancelled run (see above). A head Hydra turned off goes out as a `note`: that usually happens as a run starts, where a steer would start a second prompt, and it needs no answer. Before pi's first system message Hydra sends no note at all, only the user's warning ([why](providers.md#anthropic)). Steers reach the model as user messages, so every head message starts with `[pi-hydra <head>]`, and the ones Hydra sends for a head continue with `automatic notice:`. A head reports its own changes when the main assistant needs to know them; Hydra does not announce writes.
 
 The notice for a `once` head says whether its check found nothing, failed, stopped before it finished, or did not start. The main assistant was told when it added the head that it would hear back, so it may be waiting. There is no notice after a branch switch, where it would land in a conversation that never asked for the head, or at session end.
 
@@ -135,8 +132,8 @@ A failed send is a warning; Pi reports asynchronous send errors through its exte
 
 hydra has no external database. It stores three custom entry types in Pi's session log:
 
-- `hydra-config` — explicitly saved active-head changes (autostart alone is not persisted), with the instructions and tools of active heads added without a file and the end conditions of heads added with `ends_when`;
-- `hydra-call` — usage, action, timing, tools, the head's answer and any error, and `doneIgnored` when a head without an end condition said `done`;
+- `hydra-config` — explicitly saved active-head changes (autostart alone is not persisted);
+- `hydra-call` — usage, action, timing, tools, the head's answer and any error;
 - `hydra-delivery` — successful delivery receipts.
 
 Messages Hydra sends for a head are saved like that head's steers; the entries above are not model-visible. Switching conversation branches restores the records from the chosen branch. `/hydra-stats` and the footer use those same records and grade the hit rate against the provider of the model that answers now; under a virtual model, Hydra reads that from the branch's latest reply. `/hydra-debug` saves the main assistant's request and the head's request so you can compare them.
