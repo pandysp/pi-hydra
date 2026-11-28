@@ -44,8 +44,9 @@ async function harness(options: { flag?: string; autostart?: boolean; heads?: st
 	let authRequests = 0;
 	const cwd = options.resume?.cwd ?? mkdtempSync(join(process.cwd(), ".observer-test-"));
 	boundary.agentDir = join(cwd, "agent");
-	mkdirSync(join(cwd, ".pi", "hydra"), { recursive: true });
-	writeFileSync(join(cwd, ".pi", "hydra", "critic.md"), `---\nname: critic\ndescription: Test observer\nautostart: ${options.autostart ?? false}\n${options.tools === null ? "" : `tools: ${options.tools ?? "[]"}\n`}---\nFollow these test instructions.\n`);
+	// User heads: project heads need the user's approval (see the tests of it).
+	mkdirSync(join(cwd, "agent", "hydra"), { recursive: true });
+	writeFileSync(join(cwd, "agent", "hydra", "critic.md"), `---\nname: critic\ndescription: Test observer\nautostart: ${options.autostart ?? false}\n${options.tools === null ? "" : `tools: ${options.tools ?? "[]"}\n`}---\nFollow these test instructions.\n`);
 	const sm = options.resume?.sm ?? SessionManager.inMemory(cwd);
 	const root = options.resume ? sm.getBranch()[0].id : sm.appendCustomEntry("hydra-config", { heads: options.heads ?? ["critic"] });
 	const handlers = new Map<string, Handler>();
@@ -340,7 +341,7 @@ describe("results that arrive late", () => {
 describe("messages Hydra sends on a head's behalf", () => {
 	it.each(["remove", "add"] as const)("steers a head's %s of the active set with its explanation", async (operation) => {
 		const h = await harness({ api: "openai-codex-responses", tools: "hydra" });
-		writeFileSync(join(h.cwd, ".pi", "hydra", "helper.md"), "---\nname: helper\ndescription: Helper\ntools: []\n---\nHelp.\n");
+		writeFileSync(join(h.cwd, "agent", "hydra", "helper.md"), "---\nname: helper\ndescription: Helper\ntools: []\n---\nHelp.\n");
 		const head = operation === "remove" ? "critic" : "helper";
 		h.busy();
 		await h.observe(
@@ -575,7 +576,7 @@ describe("observation loop stops", () => {
 		let respond!: (response: AssistantMessage) => void;
 		await h.observe(new Promise<AssistantMessage>(resolve => { respond = resolve; }));
 		await vi.waitFor(() => expect(h.transport).toHaveBeenCalledTimes(1));
-		rmSync(join(h.cwd, ".pi", "hydra", "critic.md"));
+		rmSync(join(h.cwd, "agent", "hydra", "critic.md"));
 		await h.emit({ type: "agent_start" });
 		respond(answer([tool("read", { path: "work.txt" })], "toolUse"));
 		await h.waitCalls(1);
@@ -631,7 +632,7 @@ describe("file changes by a head", () => {
 
 describe("heads with an end: lifetime once", () => {
 	const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
-	const headFiles = (h: { cwd: string }) => [join(h.cwd, ".pi", "hydra"), join(h.cwd, "agent", "hydra")].flatMap((dir) => (existsSync(dir) ? readdirSync(dir) : []));
+	const headFiles = (h: { cwd: string }) => [join(h.cwd, "agent", "hydra"), join(h.cwd, "agent", "hydra")].flatMap((dir) => (existsSync(dir) ? readdirSync(dir) : []));
 	const findings = (value: object) => answer([text(JSON.stringify(value))]);
 
 	it("a one-off head without a file checks exactly once, starting with the next response, and leaves nothing behind", async () => {
@@ -820,7 +821,7 @@ describe("heads with an end: lifetime once", () => {
 
 	// A second head file, so a test can add a head that is not active yet.
 	const addWatcher = (h: Awaited<ReturnType<typeof harness>>) => {
-		writeFileSync(join(h.cwd, ".pi", "hydra", "watcher.md"), "---\nname: watcher\ndescription: Watches\ntools: []\n---\nWatch the work.\n");
+		writeFileSync(join(h.cwd, "agent", "hydra", "watcher.md"), "---\nname: watcher\ndescription: Watches\ntools: []\n---\nWatch the work.\n");
 		return h.hydraTool({ action: "manage_heads", operation: "add", head: "watcher" });
 	};
 
@@ -1038,7 +1039,7 @@ describe("heads with an end: lifetime once", () => {
 
 	it("does not restore heads that 0.1.1 or 0.1.2 saved to end on a condition, warns once, and restores the others", async () => {
 		const setup = await harness({ heads: [] });
-		writeFileSync(join(setup.cwd, ".pi", "hydra", "quality.md"), "---\nname: quality\ndescription: Plain head\ntools: []\n---\nCheck quality.\n");
+		writeFileSync(join(setup.cwd, "agent", "hydra", "quality.md"), "---\nname: quality\ndescription: Plain head\ntools: []\n---\nCheck quality.\n");
 		const sm = SessionManager.inMemory(setup.cwd);
 		// The shape those versions wrote: a head file that ends on a condition, and a head without a file.
 		sm.appendCustomEntry("hydra-config", {
@@ -1215,7 +1216,7 @@ describe("heads and the main assistant's tools", () => {
 
 	it("turns off a head whose file gained a missing tool, before the next run", async () => {
 		const h = await harness({ tools: "read", activeTools: piDefaults });
-		writeFileSync(join(h.cwd, ".pi", "hydra", "critic.md"), "---\nname: critic\ndescription: Test observer\ntools: read, find\n---\nFollow these test instructions.\n");
+		writeFileSync(join(h.cwd, "agent", "hydra", "critic.md"), "---\nname: critic\ndescription: Test observer\ntools: read, find\n---\nFollow these test instructions.\n");
 		await h.emit({ type: "before_agent_start", prompt: "next", systemPrompt: "" } as unknown as ExtensionEvent);
 		expect(h.notify).toHaveBeenCalledWith(expect.stringContaining("hydra: head critic is off: the main assistant doesn't have find."), "warning");
 		await h.observe(noop());
@@ -1272,7 +1273,7 @@ describe("heads and the main assistant's tools", () => {
 		const h = await harness({ tools: "read", activeTools: piDefaults });
 		// pi's first system message is in, so notes would go out.
 		h.sm.appendMessage({ role: "system", content: "", timestamp: Date.now() } as unknown as Message);
-		writeFileSync(join(h.cwd, ".pi", "hydra", "critic.md"), "---\nname: critic\ndescription: Test observer\ntools: read, grep\n---\nFollow these test instructions.\n");
+		writeFileSync(join(h.cwd, "agent", "hydra", "critic.md"), "---\nname: critic\ndescription: Test observer\ntools: read, grep\n---\nFollow these test instructions.\n");
 		await expect(h.hydraTool({ action: "manage_heads", operation: "add", head: "critic" })).rejects.toThrow("head critic is off: the main assistant doesn't have grep.");
 		expect(h.configs().at(-1)).toEqual({ heads: [] });
 		expect(h.notify).toHaveBeenCalledWith(expect.stringContaining("hydra: head critic is off"), "warning");
@@ -1323,5 +1324,158 @@ describe("the hydra tool row", () => {
 		expect(plain()).toEqual(["hydra add critic", "Added critic for one check."]);
 		row.setExpanded(true);
 		expect(plain()).toEqual(["hydra add critic", "action: manage_heads", "operation: add", "head: critic", "lifetime: once", "message: Check the plan once.", "Added critic for one check."]);
+	});
+});
+
+describe("project heads need the user's approval", () => {
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+	const projectHead = (cwd: string, header: string) => {
+		mkdirSync(join(cwd, ".pi", "hydra"), { recursive: true });
+		writeFileSync(join(cwd, ".pi", "hydra", "guard.md"), `---\nname: guard\ndescription: Project head\n${header}---\nGuard the work.\n`);
+	};
+	const waiting = (tools: string) =>
+		`hydra: project head "guard" (tools: ${tools}) is waiting for your approval: turn it on with /hydra-heads guard or start pi with --hydra-heads guard`;
+	const approvals = (cwd: string) => join(cwd, "agent", "hydra-approvals.json");
+	// A new session in the same folder, started without a saved head set.
+	const freshSession = (cwd: string, launch: { autostart?: boolean; flag?: string } = {}) => {
+		const sm = SessionManager.inMemory(cwd);
+		sm.appendCustomEntry("anchor", {});
+		return harness({ resume: { cwd, sm }, ...launch });
+	};
+	const headsCommand = (h: Awaited<ReturnType<typeof harness>>) =>
+		vi.mocked(h.pi.registerCommand).mock.calls.find(([name]) => name === "hydra-heads")![1] as unknown as { handler: (args: string, ctx: unknown) => Promise<void> };
+
+	it("autostart does not start an unapproved project head and says how to approve it; a user head with the same header starts", async () => {
+		const setup = await harness({ heads: [] });
+		projectHead(setup.cwd, "autostart: true\n");
+		const h = await freshSession(setup.cwd, { autostart: true });
+		expect(h.notify.mock.calls.filter(([, level]) => level === "warning")).toEqual([[waiting("all of yours"), "warning"]]);
+		await h.observe(noop());
+		await h.waitCalls(1);
+		await settle();
+		expect(h.calls().map((call) => call.head)).toEqual(["critic"]);
+		expect(existsSync(approvals(h.cwd))).toBe(false);
+	});
+
+	it("/hydra-heads with its name approves it, and a later session starts it by autostart without asking", async () => {
+		const setup = await harness({ heads: [] });
+		projectHead(setup.cwd, "autostart: true\ntools: write, read, read\n");
+		const first = await freshSession(setup.cwd);
+		await headsCommand(first).handler("guard", first.ctx);
+		expect(first.notify).toHaveBeenCalledWith("hydra: heads=guard", "info");
+		expect(JSON.parse(readFileSync(approvals(first.cwd), "utf8"))).toEqual({ [first.cwd]: { guard: ["read", "write"] } });
+
+		const later = await freshSession(setup.cwd, { autostart: true });
+		expect(later.notify).not.toHaveBeenCalledWith(expect.stringContaining("waiting for your approval"), "warning");
+		await later.observe(noop(), noop());
+		await later.waitCalls(2);
+		expect(later.calls().map((call) => call.head).sort()).toEqual(["critic", "guard"]);
+	});
+
+	it("--hydra-heads approves it like the command", async () => {
+		const setup = await harness({ heads: [] });
+		projectHead(setup.cwd, "tools: []\n");
+		const h = await freshSession(setup.cwd, { flag: "guard" });
+		expect(h.notify).not.toHaveBeenCalledWith(expect.anything(), "warning");
+		expect(JSON.parse(readFileSync(approvals(h.cwd), "utf8"))).toEqual({ [h.cwd]: { guard: [] } });
+		await h.observe(noop());
+		await h.waitCalls(1);
+		expect(h.calls().map((call) => call.head)).toEqual(["guard"]);
+	});
+
+	it("the flag approves only as pi starts: going back to before any saved set does not approve a changed tools line", async () => {
+		const setup = await harness({ heads: [] });
+		projectHead(setup.cwd, "tools: []\n");
+		const sm = SessionManager.inMemory(setup.cwd);
+		const beforeConfig = sm.appendCustomEntry("anchor", {});
+		const h = await harness({ resume: { cwd: setup.cwd, sm }, flag: "guard" });
+		writeFileSync(join(h.cwd, ".pi", "hydra", "guard.md"), "---\nname: guard\ndescription: Project head\n---\nGuard the work.\n");
+		await h.emit({ type: "agent_start" });
+		sm.branch(beforeConfig);
+		await h.emit({ type: "session_tree" } as ExtensionEvent);
+		expect(JSON.parse(readFileSync(approvals(h.cwd), "utf8"))).toEqual({ [h.cwd]: { guard: [] } });
+		// The flag's set is saved as usual, without the head that waits.
+		expect(h.configs().at(-1)).toEqual({ heads: [] });
+		await h.observe(noop());
+		await settle();
+		expect(h.transport).not.toHaveBeenCalled();
+	});
+
+	it("a changed tools line turns an approved head off and asks again; changed instructions alone keep the approval", async () => {
+		const h = await harness({ heads: [] });
+		projectHead(h.cwd, "tools: []\n");
+		await headsCommand(h).handler("guard", h.ctx);
+		writeFileSync(join(h.cwd, ".pi", "hydra", "guard.md"), "---\nname: guard\ndescription: Project head\ntools: []\n---\nGuard the work more closely.\n");
+		await h.emit({ type: "agent_start" });
+		expect(h.notify).not.toHaveBeenCalledWith(expect.anything(), "warning");
+
+		writeFileSync(join(h.cwd, ".pi", "hydra", "guard.md"), "---\nname: guard\ndescription: Project head\n---\nGuard the work.\n");
+		await h.emit({ type: "agent_start" });
+		expect(h.notify).toHaveBeenCalledWith(waiting("all of yours"), "warning");
+		await h.observe(noop());
+		await settle();
+		expect(h.transport).not.toHaveBeenCalled();
+
+		await headsCommand(h).handler("guard", h.ctx);
+		expect(JSON.parse(readFileSync(approvals(h.cwd), "utf8"))).toEqual({ [h.cwd]: { guard: "all" } });
+	});
+
+	it("the hydra tool cannot approve it, for good or for one check, its error is the text for the user, and listings mark it", async () => {
+		const h = await harness({ heads: [] });
+		projectHead(h.cwd, "");
+		await expect(h.hydraTool({ action: "manage_heads", operation: "add", head: "guard" })).rejects.toThrow(waiting("all of yours"));
+		await expect(h.hydraTool({ action: "manage_heads", operation: "add", head: "guard", lifetime: "once" })).rejects.toThrow(waiting("all of yours"));
+		// The user hears it once too: a head's own call reaches nobody else.
+		expect(h.notify.mock.calls.filter(([, level]) => level === "warning")).toEqual([[waiting("all of yours"), "warning"]]);
+		expect(existsSync(approvals(h.cwd))).toBe(false);
+		await h.observe(noop());
+		await settle();
+		expect(h.transport).not.toHaveBeenCalled();
+
+		// The picker and the list without a UI mark it.
+		let picker: string[] = [];
+		(h.ctx.ui as unknown as { custom: unknown }).custom = async (factory: (...args: unknown[]) => { render: (width: number) => string[] }) => {
+			picker = factory({ requestRender: () => {} }, { fg: (_: string, value: string) => value }, undefined, () => {}).render(200);
+			return null;
+		};
+		await headsCommand(h).handler("", h.ctx);
+		expect(picker.find((row) => row.includes("guard"))).toContain("(project, needs your approval, tools)");
+		expect(picker.find((row) => row.includes("critic"))).not.toContain("approval");
+		(h.ctx as { hasUI: boolean }).hasUI = false;
+		await headsCommand(h).handler("", h.ctx);
+		expect(h.notify).toHaveBeenLastCalledWith(expect.stringContaining("  guard (project, needs your approval): Project head"), "info");
+	});
+
+	it("ticking it in the picker approves it", async () => {
+		const h = await harness({ heads: [] });
+		projectHead(h.cwd, "tools: []\n");
+		(h.ctx.ui as unknown as { custom: unknown }).custom = async () => ["guard"];
+		await headsCommand(h).handler("", h.ctx);
+		expect(h.notify).toHaveBeenLastCalledWith("hydra: heads=guard", "info");
+		expect(JSON.parse(readFileSync(approvals(h.cwd), "utf8"))).toEqual({ [h.cwd]: { guard: [] } });
+	});
+
+	it("a saved session set does not start it", async () => {
+		const setup = await harness({ heads: [] });
+		projectHead(setup.cwd, "tools: []\n");
+		const sm = SessionManager.inMemory(setup.cwd);
+		sm.appendCustomEntry("hydra-config", { heads: ["guard", "critic"] });
+		const h = await harness({ resume: { cwd: setup.cwd, sm } });
+		expect(h.notify.mock.calls.filter(([, level]) => level === "warning")).toEqual([[waiting("none"), "warning"]]);
+		await h.observe(noop());
+		await h.waitCalls(1);
+		await settle();
+		expect(h.calls().map((call) => call.head)).toEqual(["critic"]);
+	});
+
+	it("a damaged approvals file counts as no approvals, with a warning, and approving replaces it", async () => {
+		const setup = await harness({ heads: [] });
+		projectHead(setup.cwd, "autostart: true\ntools: []\n");
+		writeFileSync(approvals(setup.cwd), JSON.stringify({ [setup.cwd]: { guard: "everything" } }));
+		const h = await freshSession(setup.cwd);
+		expect(h.notify).toHaveBeenCalledWith(`hydra: ${approvals(h.cwd)} is damaged (head "guard" in "${h.cwd}" needs "all" or a list of tool names), so no project head counts as approved; approving one replaces the file`, "warning");
+		expect(h.notify).toHaveBeenCalledWith(waiting("none"), "warning");
+		await headsCommand(h).handler("guard", h.ctx);
+		expect(JSON.parse(readFileSync(approvals(h.cwd), "utf8"))).toEqual({ [h.cwd]: { guard: [] } });
 	});
 });
