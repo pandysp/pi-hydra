@@ -78,8 +78,8 @@ type Warming = {
 async function consumer(busy: boolean | number, firstObserverResponse?: AssistantMessage["content"], headTools = "[]", apiKey = "fixture-key", thinkingLevel: "off" | "medium" = "off", beforeHydra?: (api: ExtensionAPI) => void, warming?: Warming, firstDriverCall?: Pick<ToolCall, "name" | "arguments">) {
 	const cwd = mkdtempSync(join(process.cwd(), ".consumer-test-"));
 	const agentDir = join(cwd, "agent");
-	mkdirSync(join(cwd, ".pi", "hydra"), { recursive: true });
-	writeFileSync(join(cwd, ".pi", "hydra", "critic.md"), `---\nname: critic\ndescription: Fixture\ntools: ${headTools}\nautostart: true\n---\nCheck the visible work.\n`);
+	mkdirSync(join(cwd, "agent", "hydra"), { recursive: true });
+	writeFileSync(join(cwd, "agent", "hydra", "critic.md"), `---\nname: critic\ndescription: Fixture\ntools: ${headTools}\nautostart: true\n---\nCheck the visible work.\n`);
 	vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
 	vi.stubEnv("PI_OFFLINE", "1");
 	initTheme("dark", false);
@@ -492,7 +492,7 @@ describe("Pi consumer context and session", () => {
 		await Promise.all([running, aborted]);
 		const driverRequests = h.driverPayloads.length;
 		// Head management rereads the head files; a missing one makes Hydra steer.
-		rmSync(join(h.cwd, ".pi", "hydra", "critic.md"));
+		rmSync(join(h.cwd, "agent", "hydra", "critic.md"));
 		observer.resolve();
 		await vi.waitFor(() => expect(h.entries("hydra-call")).toHaveLength(1));
 		await h.session.waitForIdle();
@@ -521,7 +521,7 @@ describe("Pi consumer context and session", () => {
 	it("the main assistant's hydra call with ends_when gets Pi's error for an unknown field, and no head is added", async () => {
 		const add = { action: "manage_heads", operation: "add", head: "watcher", ends_when: "the PR is merged", message: "watch it" };
 		const h = await consumer(false, [{ type: "text", text: '{"findings":[]}' }], "[]", "fixture-key", "off", undefined, undefined, { name: "hydra", arguments: add });
-		writeFileSync(join(h.cwd, ".pi", "hydra", "watcher.md"), "---\nname: watcher\ndescription: Fixture\ntools: []\n---\nWatch the work.\n");
+		writeFileSync(join(h.cwd, "agent", "hydra", "watcher.md"), "---\nname: watcher\ndescription: Fixture\ntools: []\n---\nWatch the work.\n");
 		await h.session.prompt("Add the watcher.");
 		await h.session.waitForIdle();
 		expect(h.driverPayloads).toHaveLength(2);
@@ -550,7 +550,7 @@ describe("Pi consumer context and session", () => {
 		await h.session.prompt("Finish now.");
 		await vi.waitFor(() => expect(h.entries("hydra-call")).toHaveLength(1));
 		await h.session.waitForIdle();
-		writeFileSync(join(h.cwd, ".pi", "hydra", "critic.md"), "---\nname: critic\ndescription: Fixture\ntools: read, grep\nautostart: true\n---\nCheck the visible work.\n");
+		writeFileSync(join(h.cwd, "agent", "hydra", "critic.md"), "---\nname: critic\ndescription: Fixture\ntools: read, grep\nautostart: true\n---\nCheck the visible work.\n");
 		await h.session.prompt("Next task.");
 		await h.session.waitForIdle();
 		const off = "[pi-hydra critic] automatic notice: head critic is off: the main assistant doesn't have grep.";
@@ -562,7 +562,7 @@ describe("Pi consumer context and session", () => {
 
 	it("a head file deleted before the first prompt is reported to the user", async () => {
 		const h = await consumer(false, undefined, "read");
-		rmSync(join(h.cwd, ".pi", "hydra", "critic.md"));
+		rmSync(join(h.cwd, "agent", "hydra", "critic.md"));
 		await h.session.prompt("Finish now.");
 		await h.session.waitForIdle();
 		expect(h.observerPayloads).toHaveLength(0);
@@ -575,7 +575,7 @@ describe("Pi consumer context and session", () => {
 		await h.session.prompt("Finish now.");
 		await vi.waitFor(() => expect(h.entries("hydra-call")).toHaveLength(1));
 		await h.session.waitForIdle();
-		rmSync(join(h.cwd, ".pi", "hydra", "critic.md"));
+		rmSync(join(h.cwd, "agent", "hydra", "critic.md"));
 		await h.session.prompt("Next task.");
 		await h.session.waitForIdle();
 		const gone = "automatic notice: this head's file is missing or invalid";

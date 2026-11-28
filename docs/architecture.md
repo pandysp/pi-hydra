@@ -70,7 +70,7 @@ A reusable head is fully defined by one Markdown file. A head added without a fi
 - `~/.pi/agent/hydra/*.md` for user heads;
 - the nearest ancestor `.pi/hydra/*.md` for project heads.
 
-Project heads shadow same-named user heads. Discovery runs at session start, every agent run, and every hydra tool call. Changes discovered at one of those points affect observations scheduled afterward; vanished or invalid files are pruned rather than observed with an empty instruction, and the main assistant is [told with a note](#messages-hydra-sends-for-a-head). Before each run Hydra also turns off heads that can't use their tools ([Tools](heads.md#tools)). A header key other than `name`, `description`, `tools` or `autostart` makes the file invalid, so a retired or misspelled setting is reported instead of ignored.
+Project heads shadow same-named user heads, and run only after the user approved them: the heads command, the picker or the `--hydra-heads` flag (as pi starts, not on a later branch switch) approve; the `hydra` tool, `autostart` and a saved set cannot, and leave an unapproved project head off with a warning ([Project heads need your approval](heads.md#project-heads-need-your-approval)). Every set the registry adopts passes that check, and discovery turns off an active project head whose `tools:` line no longer matches its approval. Discovery runs at session start, every agent run, and every hydra tool call. Changes discovered at one of those points affect observations scheduled afterward; vanished or invalid files are pruned rather than observed with an empty instruction, and the main assistant is [told with a note](#messages-hydra-sends-for-a-head). Before each run Hydra also turns off heads that can't use their tools ([Tools](heads.md#tools)). A header key other than `name`, `description`, `tools` or `autostart` makes the file invalid, so a retired or misspelled setting is reported instead of ignored.
 The active set is session state. Startup precedence is an explicit `--hydra-heads` flag, then the saved session set, then `autostart` markers for a fresh session. Navigating to another point in the conversation starts from no heads, then applies that point's saved set, or the launch default (flag, else autostart) when it has none. Nothing of the branch left behind survives: saved heads that no longer exist, heads that Hydra 0.1.1 or 0.1.2 saved to end on a condition, or a flag that matches nothing leave fewer heads, with a warning, not the old ones. Full authoring behavior belongs in [Writing heads](heads.md).
 
 ## Per-head scheduling
@@ -130,7 +130,7 @@ A failed send is a warning; Pi reports asynchronous send errors through its exte
 
 ## State and observability
 
-hydra has no external database. It stores three custom entry types in Pi's session log:
+hydra has no external database. Outside the session it keeps one file, `~/.pi/agent/hydra-approvals.json`: the project heads the user approved, by project folder and head name, with the tools each was approved with. It stores three custom entry types in Pi's session log:
 
 - `hydra-config` — explicitly saved active-head changes (autostart alone is not persisted);
 - `hydra-call` — usage, action, timing, tools, the head's answer and any error;

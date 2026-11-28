@@ -23,7 +23,7 @@ Frontmatter keys:
 | `name` | yes | the head's identity; what `/hydra-heads` and the `hydra` tool refer to. Files without a name are skipped with a warning. |
 | `description` | yes | one line, shown in completions, the picker, and tool replies. Files without one are skipped with a warning. |
 | `tools` | no | comma-separated tool names the head may execute (`tools: read, grep`). Omitted means the same tools as the main assistant; `tools: []` means none (the head judges, never acts). See [Tools](#tools). |
-| `autostart` | no | `true` joins the active set at session start; `false` is the same as leaving it out. Any other value makes the file invalid. Only consulted when the session has no saved head set and no `--hydra-heads` flag. |
+| `autostart` | no | `true` joins the active set at session start; `false` is the same as leaving it out. Any other value makes the file invalid. Only consulted when the session has no saved head set and no `--hydra-heads` flag. A project head starts this way only once you have [approved](#project-heads-need-your-approval) it. |
 
 The filename is only storage: identity comes from `name`. By convention, name the file after the head.
 
@@ -34,7 +34,19 @@ There is no supported `model` key: a head replays the agent's provider context, 
 - `~/.pi/agent/hydra/*.md`: your heads, on every project.
 - `.pi/hydra/*.md`: the project's heads, shipped with the repo.
 
-A project head with the same name as a user head wins, like project agents and presets elsewhere in pi, so a repo can replace your generic `quality` with one that knows the codebase conventions. Project files are repo-controlled prompts and run under the same consent as everything else in `.pi/`: pi's folder trust. When hydra loads project heads it says so in the TUI, and once more when a project head shadows one of yours.
+A project head with the same name as a user head wins, like project agents and presets elsewhere in pi, so a repo can replace your generic `quality` with one that knows the codebase conventions. When hydra loads project heads it says so in the TUI, and once more when a project head shadows one of yours.
+
+### Project heads need your approval
+
+A project head is written by whoever wrote the repo, and pi's folder trust does not cover `.pi/hydra`. So a project head runs only after you turned it on yourself: with `/hydra-heads <name>`, in the picker, or with `--hydra-heads <name>` when you start pi. That approves it. The main assistant's or a head's `hydra` tool, `autostart`, and a saved session set cannot approve a head; until you do, they leave it off, and you see one line that names it, its tools and the fix:
+
+```text
+hydra: project head "x" (tools: all of yours) is waiting for your approval: turn it on with /hydra-heads x or start pi with --hydra-heads x
+```
+
+A `hydra` tool call that adds the head fails with the same text, so the main assistant can pass it on. The picker and `/hydra-heads` without a UI mark the head as needing your approval.
+
+Hydra remembers the approval for that project folder and head name, in every later session, together with the head's tools. If the project changes the `tools:` line, the approval no longer applies: an active head turns off and you are asked again. A change to the instructions alone keeps the approval. Turning a head off does not take the approval back. The approvals are in `~/.pi/agent/hydra-approvals.json`, by project folder and head name, with `"all"` for a head without a `tools:` line or else its sorted tool list. If Hydra cannot read that file, it warns and counts no project head as approved; your next approval replaces the file. User heads and heads without a file need no approval.
 
 Head files are re-read at the start of every agent run and on every `hydra` tool call. Changes apply to observations scheduled after that discovery point without reloading Pi: tune a noisy head before the next run, or follow a write with a `hydra` call when it must take effect during the current run. Duplicate names within one directory warn and keep the first file. If a file behind an active head disappears, the head is dropped from the active set with a notice, never silently.
 
@@ -50,6 +62,8 @@ The active set is session state: which heads observe right now.
 - `/hydra-heads quality,security` sets the active set directly; `/hydra-heads none` clears it (a head cannot be named `none`; the command uses it to mean clear).
 - `--hydra-heads quality,security` seeds headless runs (`pi -p`).
 - The agent uses `hydra` with `action: "manage_heads"` to add or remove one head at a time, optionally for a moment only ([Heads for a moment](#heads-for-a-moment)).
+
+The first three approve a project head; the agent cannot ([Project heads need your approval](#project-heads-need-your-approval)).
 
 Several heads observe at once: each active head gets its own observation in parallel and reuses the agent's cached context instead of rebuilding it. Multiple heads still add material, provider-dependent session cost; see [Economics and measurements](providers.md#economics-and-measurements).
 

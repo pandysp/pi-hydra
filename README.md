@@ -89,7 +89,7 @@ nothing new was decided.
 Heads live in two places:
 
 - `~/.pi/agent/hydra/*.md` — your heads, available everywhere.
-- `.pi/hydra/*.md` — project heads, which override same-named user heads.
+- `.pi/hydra/*.md` — project heads, which override same-named user heads. A project head runs only after you turned it on yourself with `/hydra-heads` or `--hydra-heads` ([why](docs/heads.md#project-heads-need-your-approval)).
 
 Tool permissions are intentionally explicit in their meaning:
 

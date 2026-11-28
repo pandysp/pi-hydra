@@ -210,7 +210,7 @@ export function hydraToolDescription(userHeadDir: string): string {
 		"characters. Use `none` when there is nothing to report.",
 		OBSERVER_DELIVERY_GUIDANCE,
 		"Heads are Markdown files in",
-		`${userHeadDir} (user) and .pi/hydra (project).`,
+		`${userHeadDir} (user) and .pi/hydra (project; only the user can turn a project head on).`,
 		"The file header must have `name:` and `description:`. Omit `tools:` to",
 		"give the head the main assistant's tools, use `[]` for no tools, or",
 		"list allowed tool names separated by commas. `autostart: true`",

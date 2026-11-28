@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { HeadRegistry } from "./heads.ts";
+import { approvedToolsKey, HeadRegistry, parseHeadApprovals } from "./heads.ts";
 import type { HeadRegistryGateway } from "./heads.ts";
 
 const USER_DIR = "/home/u/.pi/agent/hydra";
 const PROJECT_DIR = "/repo/.pi/hydra";
+const APPROVALS = "/home/u/.pi/agent/hydra-approvals.json";
 
 function headFile(name: string, extra = ""): string {
 	return `---\nname: ${name}\ndescription: ${name} lens\n${extra}---\nWatch for ${name} problems.`;
@@ -46,8 +47,15 @@ function createHarness(options: HarnessOptions = {}) {
 		},
 		readFile: (path) => {
 			const content = files.get(path);
-			if (content === undefined) throw new Error(`missing ${path}`);
+			if (content === undefined) {
+				const error = new Error(`ENOENT: missing ${path}`) as NodeJS.ErrnoException;
+				error.code = "ENOENT";
+				throw error;
+			}
 			return content;
+		},
+		writeFile: (path, content) => {
+			files.set(path, content);
 		},
 		isDirectory: (path) => path === PROJECT_DIR && listDir(PROJECT_DIR).length > 0,
 		announce: (message) => announced.push(message),
@@ -69,7 +77,7 @@ function createHarness(options: HarnessOptions = {}) {
 		warnedOnce,
 		persisted,
 		footer: () => footerRefreshes,
-		registry: new HeadRegistry(USER_DIR),
+		registry: new HeadRegistry(USER_DIR, APPROVALS),
 	};
 }
 
@@ -266,7 +274,7 @@ describe("active set", () => {
 
 	it("seeds from autostart without persisting, so tomorrow reads tomorrow's files", () => {
 		const h = seeded();
-		h.registry.applyAutostart();
+		h.registry.applyAutostart(h.gateway);
 		expect(h.registry.activeSet()).toEqual(["auto"]);
 		expect(h.persisted).toEqual([]);
 	});
@@ -284,7 +292,82 @@ describe("active set", () => {
 		expect(flagged.registry.activeSet()).toEqual(["security"]);
 
 		const cold = seeded();
-		cold.registry.applyAutostart();
+		cold.registry.applyAutostart(cold.gateway);
 		expect(cold.registry.activeSet()).toEqual(["auto"]);
+	});
+});
+
+describe("project head approval", () => {
+	const waiting = (name: string, tools: string) =>
+		`hydra: project head "${name}" (tools: ${tools}) is waiting for your approval: turn it on with /hydra-heads ${name} or start pi with --hydra-heads ${name}`;
+
+	it("keys the approval by tools: all for no tools line, else the sorted list without repeats", () => {
+		expect(approvedToolsKey(undefined)).toBe("all");
+		expect(approvedToolsKey([])).toEqual([]);
+		expect(approvedToolsKey(["write", "read", "write"])).toEqual(["read", "write"]);
+	});
+
+	it("rejects an approvals file of the wrong shape as a whole", () => {
+		expect(parseHeadApprovals('{"/repo":{"quality":"all","docs":["read"]}}')).toEqual({ "/repo": { quality: "all", docs: ["read"] } });
+		expect(parseHeadApprovals("[]")).toEqual({ error: "expected an object of project folders" });
+		expect(parseHeadApprovals('{"/repo":["quality"]}')).toEqual({ error: '"/repo" must map head names to their tools' });
+		expect(parseHeadApprovals('{"/repo":{"quality":true}}')).toEqual({ error: 'head "quality" in "/repo" needs "all" or a list of tool names' });
+		expect(parseHeadApprovals("{")).toHaveProperty("error");
+	});
+
+	it("a project head that shadows a user head needs approval; the user heads, with the same header, do not", () => {
+		const h = createHarness({
+			user: { "quality.md": headFile("quality", "autostart: true\n"), "security.md": headFile("security", "autostart: true\n") },
+			project: { "quality.md": headFile("quality", "autostart: true\n") },
+		});
+		h.registry.discover(h.gateway, "/repo/src");
+		h.registry.applyAutostart(h.gateway);
+		expect(h.registry.activeSet()).toEqual(["security"]);
+		expect(h.warnedOnce).toEqual([waiting("quality", "all of yours")]);
+	});
+
+	it("an approval holds for the folder and tools it was given, not for changed instructions alone, and not elsewhere", () => {
+		const h = createHarness({ project: { "quality.md": headFile("quality", "tools: read\n") } });
+		h.registry.discover(h.gateway, "/repo/src");
+		expect(h.registry.approve(h.gateway, ["quality", "unknown"])).toBe(true);
+		expect(h.files.get(APPROVALS)).toBe('{\n\t"/repo": {\n\t\t"quality": [\n\t\t\t"read"\n\t\t]\n\t}\n}\n');
+		h.registry.setHeadSet(h.gateway, ["quality"]);
+
+		h.files.set(`${PROJECT_DIR}/quality.md`, `---\nname: quality\ndescription: changed\ntools: read\n---\nNew instructions.`);
+		h.registry.discover(h.gateway, "/repo/src");
+		expect(h.registry.activeSet()).toEqual(["quality"]);
+
+		h.files.set(`${PROJECT_DIR}/quality.md`, headFile("quality", "tools: read, bash\n"));
+		h.registry.discover(h.gateway, "/repo/src");
+		expect(h.registry.activeSet()).toEqual([]);
+		expect(h.notified).toContain(`warning: ${waiting("quality", "read, bash")}`);
+		expect(h.noted).toContain("[quality] this project head is not approved with its current tools, so it is off until the user turns it on again.");
+
+		// The same file in another project is not approved.
+		h.files.set(APPROVALS, JSON.stringify({ "/elsewhere": { quality: ["bash", "read"] } }));
+		expect(h.registry.needsApproval(h.gateway, "quality")).toBe(true);
+	});
+
+	it("does not bring back a head whose tools changed while a diagnostic held the set", () => {
+		const h = createHarness({ project: { "quality.md": headFile("quality", "tools: []\n") } });
+		h.registry.discover(h.gateway, "/repo/src");
+		h.registry.approve(h.gateway, ["quality"]);
+		h.registry.setHeadSet(h.gateway, ["quality"]);
+		h.registry.setHeadSet(h.gateway, ["test"]);
+		h.files.set(`${PROJECT_DIR}/quality.md`, headFile("quality"));
+		h.registry.discover(h.gateway, "/repo/src");
+		h.registry.revertDiagnosticAfterFire(h.gateway, "test");
+		expect(h.registry.activeSet()).toEqual([]);
+	});
+
+	it("says so when the approval cannot be saved, and approves nothing", () => {
+		const h = createHarness({ project: { "quality.md": headFile("quality") } });
+		h.gateway.writeFile = () => {
+			throw new Error("EACCES: permission denied");
+		};
+		h.registry.discover(h.gateway, "/repo/src");
+		expect(h.registry.approve(h.gateway, ["quality"])).toBe(false);
+		expect(h.notified).toContain(`error: hydra: could not save your approval of quality in ${APPROVALS}: EACCES: permission denied`);
+		expect(h.registry.needsApproval(h.gateway, "quality")).toBe(true);
 	});
 });

@@ -168,8 +168,8 @@
         "fragment": "heads-are-files"
       },
       "baseline": {
-        "codeHash": "880ab6986378d6a9fccebd5d2110d30619d0da454ddbc824df041bbd656666c2",
-        "docHash": "35549546e790c9924ed8d35bfde0246fd48f30b02f7b292f183cc84b125e3b75"
+        "codeHash": "316135cb07ec83e1f2fe00ff50121c55e2aead4dc0776b7ea26e3741281b4414",
+        "docHash": "a146fcc8712d2d083b1dccd62c44f6f807ade888461082025b7a5d3a4fc645e4"
       }
     },
     {
@@ -196,8 +196,8 @@
         "fragment": "state-and-observability"
       },
       "baseline": {
-        "codeHash": "ac493fc4ff043e32536f58210d6b15c359104a274ae3e4364767f18631cd3fd9",
-        "docHash": "bf348548f2124c8bfc12b2ad1c03b8c0d9f5fe691714f5ae2d1276753cda7110"
+        "codeHash": "109af4e7a02407dbed83b34f7852820dbef01d0d80a696d72b56661091dd67ca",
+        "docHash": "92ac2173fa2ed096850a201c675fa910791f3cfd09a478ae601efd4649086f1f"
       }
     }
   ]

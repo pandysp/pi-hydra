@@ -4,9 +4,9 @@
  * Usage and head instructions: README.md and docs/heads.md.
  */
 
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { runAgentLoop } from "@earendil-works/pi-agent-core";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { cleanupSessionResources, uuidv7 } from "@earendil-works/pi-ai";
@@ -203,7 +203,9 @@ export default function hydraExtension(pi: ExtensionAPI) {
 	});
 
 	const userHeadDir = join(getAgentDir(), "hydra");
-	const registry = new HeadRegistry(userHeadDir);
+	// Hydra's own file: pi's trust.json is pi's, and folder trust does not
+	// cover .pi/hydra (heads.ts).
+	const registry = new HeadRegistry(userHeadDir, join(getAgentDir(), "hydra-approvals.json"));
 
 	// Headless mode implements ctx.ui.notify as a no-op, and headless runs
 	// are exactly where a silent failure costs the most; warnings and errors
@@ -241,6 +243,12 @@ export default function hydraExtension(pi: ExtensionAPI) {
 		return {
 			readDir: (dir) => readdirSync(dir),
 			readFile: (path) => readFileSync(path, "utf8"),
+			writeFile: (path, content) => {
+				mkdirSync(dirname(path), { recursive: true });
+				const temporary = `${path}.${process.pid}.tmp`;
+				writeFileSync(temporary, content);
+				renameSync(temporary, path);
+			},
 			isDirectory,
 			announce: (message) => ctx.ui.notify(message, "info"),
 			notify: (message, level) => notifyUser(ctx, message, level),
@@ -561,7 +569,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 		lastAnswer = answeredBy ?? null;
 		stats.load(restoredCalls);
 		deliveryLedger.restore(deliveries);
-		registry.resetForBranch();
+		registry.resetForBranch(registryGateway(ctx));
 		if (config) {
 			registry.applyConfig(registryGateway(ctx), config);
 		}
@@ -1216,14 +1224,14 @@ export default function hydraExtension(pi: ExtensionAPI) {
 		heldOneOffs.clear();
 	}
 
-	pi.on("session_start", (_event, ctx) => {
+	pi.on("session_start", (event, ctx) => {
 		const gateway = registryGateway(ctx);
 		registry.discover(gateway, ctx.cwd);
 		const restored = restoreFromBranch(ctx);
 		// A flag on this launch beats whatever was saved, because it is what
 		// the user just asked for.
 		if (launchFlag() !== null || !restored) {
-			applyLaunchHeads(ctx);
+			applyLaunchHeads(ctx, event.reason === "startup");
 		}
 		updateFooter(ctx);
 	});
@@ -1236,14 +1244,18 @@ export default function hydraExtension(pi: ExtensionAPI) {
 	// The heads this launch starts with when no saved set applies: the flag's,
 	// else the autostart heads. A flag-chosen set is saved, since it is the
 	// only way to configure a headless run. Heads that started themselves are
-	// not saved, so a later session reads the files again.
-	function applyLaunchHeads(ctx: ExtensionContext) {
+	// not saved, so a later session reads the files again. The flag approves
+	// project heads only as pi starts, when the user has just typed it: a
+	// branch switch or reload must not approve a tools line changed since.
+	function applyLaunchHeads(ctx: ExtensionContext, flagApproves: boolean) {
 		const gateway = registryGateway(ctx);
 		const flag = launchFlag();
 		if (flag === null) {
-			registry.applyAutostart();
+			registry.applyAutostart(gateway);
 		} else if (flag.trim() === "none") {
 			registry.clearHeadSet(gateway);
+		} else if (flagApproves && !registry.approve(gateway, parseHeadList(flag))) {
+			return;
 		} else if (!registry.setHeadSet(gateway, parseHeadList(flag))) {
 			ctx.ui.notify(`hydra: --hydra-heads matched nothing; observing with ${registry.activeSet().join("+") || "no heads"}`, "warning");
 		}
@@ -1254,7 +1266,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 		// without a saved set gets this launch's starting heads back, not the
 		// heads of the branch just left.
 		if (!restoreFromBranch(ctx)) {
-			applyLaunchHeads(ctx);
+			applyLaunchHeads(ctx, false);
 			updateFooter(ctx);
 		}
 	});
@@ -1518,6 +1530,13 @@ export default function hydraExtension(pi: ExtensionAPI) {
 			} else if (!registry.get(name) && !plain) {
 				// Diagnostic heads take over the whole set; they have no lifetime.
 				throw new Error(`"${name}" is a diagnostic head and cannot take a lifetime.`);
+			} else if (registry.needsApproval(gateway, name)) {
+				// Only the user can approve a project head. The main assistant gets
+				// the text to pass on; the user gets it too, since a head's own
+				// call reaches nobody else.
+				const message = registry.waitingMessage(name);
+				gateway.warnOnce(message);
+				throw new Error(message);
 			}
 			// Discovery above may have just reread a file that now lists a tool
 			// the main assistant lacks. An active head is turned off then. The
@@ -1658,6 +1677,8 @@ export default function hydraExtension(pi: ExtensionAPI) {
 			notifyUser(ctx, `hydra: no heads found. Drop a markdown file into ${userHeadDir} (see docs/heads.md).`, "warning");
 			return;
 		}
+		const gateway = registryGateway(ctx);
+		const waiting = new Set(items.filter((head) => registry.needsApproval(gateway, head.name)).map((head) => head.name));
 		const selection = await ctx.ui.custom<string[] | null>((tui, theme, _keybindings, done) => {
 			let cursor = 0;
 			const checked = new Set(registry.activeSet().filter((name) => registry.get(name) !== undefined));
@@ -1695,6 +1716,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 					const item = items[i];
 					const tags = [
 						item.source === "project" ? "project" : null,
+						waiting.has(item.name) ? "needs your approval" : null,
 						item.autostart ? "autostart" : null,
 						headActs(item.tools) ? "tools" : null,
 					].filter((tag): tag is string => tag !== null);
@@ -1716,13 +1738,12 @@ export default function hydraExtension(pi: ExtensionAPI) {
 		if (selection === null) {
 			return;
 		}
-		const gateway = registryGateway(ctx);
 		if (selection.length === 0) {
 			registry.clearHeadSet(gateway);
 			ctx.ui.notify("hydra: no heads active", "info");
 			return;
 		}
-		if (registry.setHeadSet(gateway, selection)) {
+		if (registry.approve(gateway, selection) && registry.setHeadSet(gateway, selection)) {
 			ctx.ui.notify(`hydra: heads=${registry.activeSet().join("+")}`, "info");
 		}
 	}
@@ -1755,7 +1776,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 				if (ctx.hasUI) {
 					await openHeadPicker(ctx);
 				} else {
-					const roster = registry.list().map((head) => `  ${head.name} (${head.source}): ${head.description}`);
+					const roster = registry.list().map((head) => `  ${head.name} (${head.source}${registry.needsApproval(gateway, head.name) ? ", needs your approval" : ""}): ${head.description}`);
 					ctx.ui.notify(
 						[`hydra: active: ${headLabels().join(", ") || "none"}`, ...(roster.length > 0 ? ["available:", ...roster] : [`no heads in ${userHeadDir}`])].join("\n"),
 						"info",
@@ -1763,7 +1784,8 @@ export default function hydraExtension(pi: ExtensionAPI) {
 				}
 				return;
 			}
-			if (registry.setHeadSet(gateway, parseHeadList(trimmed))) {
+			const requested = parseHeadList(trimmed);
+			if (registry.approve(gateway, requested) && registry.setHeadSet(gateway, requested)) {
 				ctx.ui.notify(`hydra: heads=${registry.activeSet().join("+")}`, "info");
 			}
 		},
