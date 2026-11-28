@@ -82,9 +82,11 @@ describe("parseDecision", () => {
 		expect(parseDecision('{"action":"steer","reason":"","message":"   "}')?.action).toBe("noop");
 	});
 
-	it("reads done from an acting head's decision, and rejects a done that is not true or false", () => {
-		expect(parseDecision('{"action":"noop","reason":"","message":"","done":true}')).toMatchObject({ action: "noop", done: true });
-		expect(parseDecision('{"action":"noop","reason":"","message":"","done":"yes"}')).toBeNull();
+	it("ignores done in an acting head's decision, like any other key it does not know", () => {
+		const decision = { action: "steer", reason: "r", message: "m" };
+		for (const extra of [{ done: true }, { done: "yes" }, { invented: 1 }]) {
+			expect(parseDecision(JSON.stringify({ ...decision, ...extra }))).toEqual(decision);
+		}
 	});
 
 	it("rejects Hydra's own note route, which no head may choose", () => {
@@ -271,9 +273,11 @@ describe("enumerated steer-only judge completion", () => {
 		expect(prompt).toContain('"recipient":"agent"');
 	});
 
-	it("reads done next to the findings, and rejects a done that is not true or false", () => {
-		expect(parseEnumeratedDecision('{"findings":[],"done":true}')).toMatchObject({ error: null, done: true });
-		expect(parseEnumeratedDecision('{"findings":[],"done":"yes"}')).toMatchObject({ decisions: null, error: "done must be true or false" });
+	it("ignores done next to the findings, like any other key it does not know", () => {
+		const findings = [{ action: "steer", reason: "r", message: "m" }];
+		for (const extra of [{ done: true }, { done: "yes" }, { invented: 1 }]) {
+			expect(parseEnumeratedDecision(JSON.stringify({ findings, ...extra }))).toEqual({ decisions: [{ action: "steer", reason: "r", message: "m" }], error: null });
+		}
 	});
 
 	it("parses an empty findings list as noop", () => {

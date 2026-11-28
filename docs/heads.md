@@ -55,27 +55,23 @@ Several heads observe at once: each active head gets its own observation in para
 
 Adding a head is refused while a diagnostic head holds the active set, or while a check under the same name is still waiting or running, for example right after removing that head; the error says to try again once it has finished.
 
-Precedence at session start: an explicit `--hydra-heads` flag wins; otherwise a resumed session restores its saved set; otherwise the heads marked `autostart: true` form the set. Moving to another point in the conversation gives that point's saved heads, or the same starting heads when nothing was saved there; never heads from where you came from. A saved head that no longer exists or whose saved entry is damaged is left out with a warning. Saved state never leaks across sessions; autostart is only the cold-start default.
+Precedence at session start: an explicit `--hydra-heads` flag wins; otherwise a resumed session restores its saved set; otherwise the heads marked `autostart: true` form the set. Moving to another point in the conversation gives that point's saved heads, or the same starting heads when nothing was saved there; never heads from where you came from. A saved head that no longer exists is left out with a warning. So is a head that Hydra 0.1.1 or 0.1.2 saved to end on a condition, with or without a file: Hydra no longer supports such heads, so add it again if you still want it. Saved state never leaks across sessions; autostart is only the cold-start default.
 
 ## Heads for a moment
 
-A head written for one task and left on keeps checking, and paying, after every response, and its file stays behind. When help is needed only now, the agent adds a head with an end instead:
+A head written for one task and left on keeps checking, and paying, after every response, and its file stays behind. When help is needed only now, the agent adds a head for one check instead:
 
 | Call (`manage_heads`, `operation: "add"`) | What happens |
 |---|---|
 | `head: "security"` | today's default (`lifetime: "ongoing"`): the head checks after every response until it is removed |
 | `head: "security", lifetime: "once"` | one check of the head file, then it switches off again |
 | `head: "cache-check", lifetime: "once", instructions: "…"` | one check by a head without a file; nothing is written or saved |
-| `head: "refactor-review", instructions: "…", ends_when: "the refactor is committed"` | a head without a file that checks after every response until its condition is met or it is removed |
-| `head: "security", ends_when: "the auth PR is merged"` | the same with a head file; the file is not changed |
 
-Use `once` for a job: check or do something, then report. Use `ends_when` for watching over several steps. `tools` sets what a head without a file may use, with the same meaning as in a head file.
+Use `once` for a job: check or do something, then report. For watching over several steps, use a head file and remove it when the work is done. `tools` sets what a head without a file may use, with the same meaning as in a head file.
 
 A `once` check starts with the main assistant's next response, so it sees the request that asked for it, and runs in the background like any other check. It also runs on the first response of a run, which Hydra otherwise skips for heads that already reviewed the run before it. If the run that asked for it is cancelled, the conversation switches branches, the model is switched or the session ends before the check starts, it does not start, and you get a warning. The footer lists a `once` head as `name (once)` until its check has finished or was skipped. When the head ends without a message of its own, Hydra [tells the main assistant](architecture.md#messages-hydra-sends-for-a-head) how its check ended, so it never waits for feedback that won't come. A head still checking after you cancel cannot ask for a `once` check: it gets an error, so nothing it asks for starts in your next run. A check already running when you cancel does finish, including any file edits it makes. In `pi -p` the run [waits at its end](architecture.md#commit-point-observation) for `once` checks it asked for, so the main assistant can still act on their feedback.
 
-A head with `ends_when` is told the condition at every check. When it holds, the head adds `"done": true` to its answer ([Decisions](#decisions-when-findings-land)): Hydra delivers its findings, then removes the head and tells the main assistant why. It judges the condition from the conversation, or checks it with its tools: a PR merged on GitHub stays invisible to a judging head until someone mentions it. You or the main assistant can remove it by name at any time. A head without a file and its end condition are saved with the session, so they survive a resume, and they are gone once the head leaves the active set. `/hydra-heads` lists such a head as "no file"; setting the heads with `/hydra-heads quality,security` switches it off for good.
-
-A head without a file must have an end: `once` or `ends_when`. The `hydra` tool rejects any other combination it cannot honor with an error that says why, and changes nothing.
+A head without a file needs `lifetime: "once"`. The `hydra` tool rejects any other combination it cannot honor with an error that says why, and changes nothing.
 
 ## Tools
 
@@ -130,9 +126,6 @@ This head's instructions define what to check and how much to report. Return one
 Use `steer` when the main assistant needs the feedback, even if it can wait. The user-only `print` route is deprecated and is no longer accepted from heads.
 
 See [Delivery](architecture.md#delivery) for how Hydra groups findings, handles old checks, and delivers messages during work, idle time, shutdown and after you cancel a run.
-
-A head added with `ends_when` reports that its condition is met with `"done": true` next to its findings, or `done: true` in `complete_observation`. Only such a head is told about `done`. If another head sends it anyway, Hydra keeps the head running, delivers its findings, and records `doneIgnored` for that check.
-
 Use `none` only when finishing through the `hydra` tool with nothing to report. Heads using the findings JSON instead return an empty array; `none` is not a valid finding action. Invalid answers follow the [failed-check rules](architecture.md#failed-checks).
 
 The main assistant may have moved on while the head was checking. Do not repeat its plan or doubts, or suggest work it already plans to do unless the plan itself is the problem. Do not repeat feedback still waiting for delivery or a problem that is fixed. Follow up only with evidence that the problem still applies after checking the visible response, or with new evidence that changes the finding. A problem that remains does not prove the feedback was ignored.
@@ -141,7 +134,7 @@ The main assistant may have moved on while the head was checking. Do not repeat 
 
 A head's job can be the other heads. Two ship as examples in [`heads/`](../heads):
 
-The **foreman** ([`heads/foreman.md`](../heads/foreman.md)) reads the task and staffs the line: it infers what the session is doing, matches the active set to the phase, and re-crews at transitions. For a risk of the moment it adds a head without a file, with `once` or `ends_when`, and writes a head file only for a head worth reusing. Marking it `autostart: true` makes it part of the cold-start set when no explicit flag or saved session set takes precedence.
+The **foreman** ([`heads/foreman.md`](../heads/foreman.md)) reads the task and staffs the line: it infers what the session is doing, matches the active set to the phase, and re-crews at transitions. For a risk of the moment it adds a head without a file for one check (`once`), and writes a head file only for a head worth reusing. Marking it `autostart: true` makes it part of the cold-start set when no explicit flag or saved session set takes precedence.
 
 The **tuner** ([`heads/tuner.md`](../heads/tuner.md)) reads your reactions and maintains the head files: a head whose findings get dismissed is sharpened for every future session.
 

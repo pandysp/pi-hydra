@@ -53,7 +53,7 @@ npm test
 - Changes that make heads catch more or cost less, with a measurement that shows it.
 - Removing code, options and routes nobody needs.
 - New providers and agent hosts, once their cache behavior is measured ([VISION.md](VISION.md#out-of-scope)).
-- Better control over when heads run and when they stop, like one-off heads and heads that end themselves.
+- Better control over when heads run and when they stop, like one-off heads.
 - Plainer wording in docs, code comments and head instructions.
 - Example heads that proved themselves as head files ([`docs/heads.md`](docs/heads.md)), for [`heads/`](heads).
 

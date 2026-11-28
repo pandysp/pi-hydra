@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InMemoryCredentialStore, Type } from "@earendil-works/pi-ai";
 import { streamSimple } from "@earendil-works/pi-ai/compat";
-import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Model, ToolCall } from "@earendil-works/pi-ai";
 import { createAgentSession, DefaultResourceLoader, initTheme, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionError } from "@earendil-works/pi-coding-agent";
 import hydraExtension from "./index.ts";
@@ -74,7 +74,8 @@ type Warming = {
 
 // busy: the driver calls the checkpoint tool before its final answer, twice
 // for true or the given number of times; the last call holds until released.
-async function consumer(busy: boolean | number, firstObserverResponse?: AssistantMessage["content"], headTools = "[]", apiKey = "fixture-key", thinkingLevel: "off" | "medium" = "off", beforeHydra?: (api: ExtensionAPI) => void, warming?: Warming) {
+// firstDriverCall: the driver's first request answers with this tool call instead.
+async function consumer(busy: boolean | number, firstObserverResponse?: AssistantMessage["content"], headTools = "[]", apiKey = "fixture-key", thinkingLevel: "off" | "medium" = "off", beforeHydra?: (api: ExtensionAPI) => void, warming?: Warming, firstDriverCall?: Pick<ToolCall, "name" | "arguments">) {
 	const cwd = mkdtempSync(join(process.cwd(), ".consumer-test-"));
 	const agentDir = join(cwd, "agent");
 	mkdirSync(join(cwd, ".pi", "hydra"), { recursive: true });
@@ -120,6 +121,7 @@ async function consumer(busy: boolean | number, firstObserverResponse?: Assistan
 			failedFinalAnswer = true;
 			return new Response(JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }), { status: 529, headers: { "content-type": "application/json" } });
 		}
+		if (firstDriverCall && turn === 1) return response([{ type: "toolCall", id: "driver-call", ...firstDriverCall }], largeUsage);
 		if (turn <= checkpointCalls) return response([{ type: "toolCall", id: `checkpoint-${turn}`, name: "checkpoint", arguments: {} }], largeUsage);
 		if (pauseFinalDriver) await finalDriver.promise;
 		const answer: AssistantMessage["content"] = [{ type: "text", text: "Driver done." }];
@@ -513,6 +515,18 @@ describe("Pi consumer context and session", () => {
 		expect(seenIn(h.driverPayloads[1], "WHY-IT-FITS")).toHaveLength(1);
 		await h.session.waitForIdle();
 		expect(saved(h, "WHY-IT-FITS")).toHaveLength(1);
+		expect(h.errors).toEqual([]);
+	});
+
+	it("the main assistant's hydra call with ends_when gets Pi's error for an unknown field, and no head is added", async () => {
+		const add = { action: "manage_heads", operation: "add", head: "watcher", ends_when: "the PR is merged", message: "watch it" };
+		const h = await consumer(false, [{ type: "text", text: '{"findings":[]}' }], "[]", "fixture-key", "off", undefined, undefined, { name: "hydra", arguments: add });
+		writeFileSync(join(h.cwd, ".pi", "hydra", "watcher.md"), "---\nname: watcher\ndescription: Fixture\ntools: []\n---\nWatch the work.\n");
+		await h.session.prompt("Add the watcher.");
+		await h.session.waitForIdle();
+		expect(h.driverPayloads).toHaveLength(2);
+		expect(JSON.stringify(h.driverPayloads[1].messages)).toMatch(/ends_when: schema is false.*must not have additional properties/);
+		expect(JSON.stringify(h.entries("hydra-config"))).not.toContain("watcher");
 		expect(h.errors).toEqual([]);
 	});
 

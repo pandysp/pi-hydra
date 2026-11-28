@@ -169,8 +169,6 @@ interface ObservationSeed {
 	// A one-off head is never in the active set: it was asked for one check,
 	// and this seed is that check.
 	oneOff: boolean;
-	// The head's end condition when the check was scheduled, if it has one.
-	endsWhen: string | undefined;
 	branchGeneration: number;
 	// The reviewed run's cancel signal, copied when the review is scheduled:
 	// ctx.signal always returns the current run's.
@@ -346,7 +344,6 @@ export default function hydraExtension(pi: ExtensionAPI) {
 		name: string,
 		tools: string[],
 		instruction: string,
-		endsWhen: string | undefined,
 	): Pick<Observation, "prompt" | "envelope" | "completionMode"> {
 		if (name in DIAGNOSTIC_PROMPTS) {
 			return {
@@ -355,17 +352,17 @@ export default function hydraExtension(pi: ExtensionAPI) {
 			};
 		}
 		const deliveryContext = deliveryLedger.contextFor(name);
-		const protocol = { activeHeads: [...registry.activeSet()], deliveryContext, endsWhen };
+		const protocol = { activeHeads: [...registry.activeSet()], deliveryContext };
 		if (!headActs(tools)) {
 			const split = usesSplitObservationHandoff(model?.api, model?.provider);
 			return split
 				? {
 						prompt: headInstructions(instruction),
-						envelope: buildEnumeratedJudgeObservationEnvelope(name, deliveryContext, undefined, endsWhen),
+						envelope: buildEnumeratedJudgeObservationEnvelope(name, deliveryContext),
 						completionMode: "enum",
 					}
 				: {
-						prompt: buildEnumeratedJudgeObservationPrompt(name, instruction, deliveryContext, undefined, endsWhen),
+						prompt: buildEnumeratedJudgeObservationPrompt(name, instruction, deliveryContext),
 						completionMode: "enum",
 					};
 		}
@@ -448,7 +445,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 			// time.
 			const job: Observation = {
 				...seed,
-				...observationHandoffFor(seed.model, seed.head, seed.tools, seed.instruction, seed.endsWhen),
+				...observationHandoffFor(seed.model, seed.head, seed.tools, seed.instruction),
 			};
 			let result: CheckResult | undefined;
 			try {
@@ -586,7 +583,6 @@ export default function hydraExtension(pi: ExtensionAPI) {
 
 	interface ObservationToolState {
 		completion: Decision | null;
-		done: boolean;
 	}
 
 	function clip(text: string, max: number): string {
@@ -771,7 +767,6 @@ export default function hydraExtension(pi: ExtensionAPI) {
 		const text = response.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
 		const thinking = response.content.flatMap((block) => (block.type === "thinking" ? [block.thinking] : [])).join("\n");
 		let decisions = outcomeDecisions;
-		let done = outcome.done === true;
 		let failure: string | null = errorKind ?? null;
 		if (errorKind) {
 			const detail = parseError ? ` (${clip(parseError, 200)})` : response.errorMessage ? ` (${clip(response.errorMessage, 500)})` : "";
@@ -782,21 +777,11 @@ export default function hydraExtension(pi: ExtensionAPI) {
 				errorKind === "provider-error" ? "error" : "warning",
 			);
 			decisions = [{ action: "noop", reason: errorKind, message: "" }];
-			done = false;
 		}
 		if ((!decisions || decisions.length === 0) && job.completionMode === "json") {
 			const parsed = parseDecision(text);
-			if (parsed) {
-				const { done: saysDone, ...decision } = parsed;
-				decisions = [decision];
-				done = saysDone === true;
-			} else {
-				decisions = null;
-			}
+			decisions = parsed ? [parsed] : null;
 		}
-		// Only a head that was given an end condition can end itself. Any other
-		// head saying done keeps running; the record shows it said so.
-		const ends = done && !job.oneOff && job.endsWhen !== undefined && registry.endsWhen(job.head) === job.endsWhen;
 		if ((!decisions || decisions.length === 0) && loopStopReason !== null) {
 			failure = loopStopReason === "share-loss" ? "codex cache sharing lost mid-observation" : "head deactivated mid-observation";
 			decisions = [{ action: "noop", reason: failure, message: "" }];
@@ -845,7 +830,6 @@ export default function hydraExtension(pi: ExtensionAPI) {
 							action: "complete_observation",
 							delivery: outcomeDecisions[0].action === "noop" ? "none" : outcomeDecisions[0].action,
 							message: outcomeDecisions[0].message,
-							...(done ? { done: true } : {}),
 						})
 					: clip(text, 200),
 			stopReason: response.stopReason,
@@ -856,7 +840,6 @@ export default function hydraExtension(pi: ExtensionAPI) {
 			attemptedTools: attemptedTools.length ? attemptedTools : undefined,
 			iterations: iterations > 1 ? iterations : undefined,
 			toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
-			doneIgnored: done && !ends ? true : undefined,
 		};
 		stats.record(call);
 		pi.appendEntry<HydraCall>("hydra-call", call);
@@ -866,10 +849,6 @@ export default function hydraExtension(pi: ExtensionAPI) {
 
 		for (const decision of decisions) {
 			routeDecision(job.ctx, decision, job.head, job.runSignal);
-		}
-		if (ends) {
-			registry.removeHead(registryGateway(job.ctx, job.runSignal), job.head);
-			steerForHead(job.ctx, job.head, "head ended", `done, so this head has ended. It was to end when: ${job.endsWhen}`, job.runSignal);
 		}
 		return { delivered: decisions.some((decision) => decision.action === "steer" || decision.action === "note"), failure };
 	}
@@ -958,7 +937,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 		const usages: ObservationUsage[] = [];
 		const toolsUsed: string[] = [];
 		let iterations = 0;
-		const toolState: ObservationToolState = { completion: null, done: false };
+		const toolState: ObservationToolState = { completion: null };
 		let loopStopReason: ObservationLoopStopReason = null;
 		// Whether this observation is running inside the driver's own session.
 		// Fixed for the whole loop, and the reason the loop can be stopped by
@@ -1102,7 +1081,6 @@ export default function hydraExtension(pi: ExtensionAPI) {
 			errorKind: null,
 			attemptedTools: [],
 			loopStopReason,
-			...(toolState.done && { done: true }),
 		};
 	}
 
@@ -1213,7 +1191,6 @@ export default function hydraExtension(pi: ExtensionAPI) {
 		const seed = (head: string, instruction: string, tools: string[], oneOff: boolean) => {
 			if (oneOff) unfinishedOneOffs.add(head);
 			scheduler.schedule({
-				endsWhen: oneOff ? undefined : registry.endsWhen(head),
 				ctx,
 				payload: capturedPayload,
 				assistant,
@@ -1426,9 +1403,9 @@ export default function hydraExtension(pi: ExtensionAPI) {
 	// turn, so cancelling also ends the wait.
 	pi.on("agent_end", async (event, ctx) => {
 		scheduleRunEnd(event, ctx);
-		const endsWhenIdle = ctx.mode === "print" || ctx.mode === "json";
+		const headless = ctx.mode === "print" || ctx.mode === "json";
 		const runSignal = ctx.signal;
-		if (!endsWhenIdle || unfinishedOneOffs.size === 0 || runSignal?.aborted) {
+		if (!headless || unfinishedOneOffs.size === 0 || runSignal?.aborted) {
 			return;
 		}
 		const oneOffs = [...unfinishedOneOffs];
@@ -1509,14 +1486,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 	// hydra tool may manage heads.
 	function executeHeadManagement(params: ManageHeadsParams, ctx: ExtensionContext, runSignal?: AbortSignal) {
 		const name = params.head.trim();
-		const lifetimeLabel =
-			params.operation !== "add"
-				? undefined
-				: params.lifetime.kind === "once"
-					? "for one check"
-					: params.lifetime.endsWhen !== undefined
-						? `until ${params.lifetime.endsWhen}`
-						: undefined;
+		const lifetimeLabel = params.operation === "add" && params.lifetime.kind === "once" ? "for one check" : undefined;
 		const receipt = formatHeadManagementReceipt(params.operation, name, params.message, lifetimeLabel);
 		const gateway = registryGateway(ctx, runSignal);
 		registry.discover(gateway, ctx.cwd);
@@ -1538,7 +1508,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 			if (registry.activeSet().some((active) => active in DIAGNOSTIC_PROMPTS)) {
 				throw new Error("A diagnostic head is running and holds the active set. Add heads after it has fired.");
 			}
-			const plain = source.kind === "file" && lifetime.kind === "ongoing" && lifetime.endsWhen === undefined;
+			const plain = source.kind === "file" && lifetime.kind === "ongoing";
 			if (source.kind === "inline") {
 				if (registry.exists(name)) {
 					throw new Error(`"${name}" is already a head's name. Pick a new name for a head without a file, or omit instructions to use the head file "${name}".`);
@@ -1547,7 +1517,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 				throw new Error(`Unknown head "${name}". Available: ${registry.names().join(", ") || "none"}.`);
 			} else if (!registry.get(name) && !plain) {
 				// Diagnostic heads take over the whole set; they have no lifetime.
-				throw new Error(`"${name}" is a diagnostic head and cannot take a lifetime or ends_when.`);
+				throw new Error(`"${name}" is a diagnostic head and cannot take a lifetime.`);
 			}
 			// Discovery above may have just reread a file that now lists a tool
 			// the main assistant lacks. An active head is turned off then. The
@@ -1564,7 +1534,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 			}
 			if (registry.isActive(name)) {
 				if (!plain) {
-					throw new Error(`"${name}" is already active, so it already checks after every response. Remove it first to add it with a different lifetime or ends_when.`);
+					throw new Error(`"${name}" is already active, so it already checks after every response. Remove it first to add it with a different lifetime.`);
 				}
 				return reply(`"${name}" is already active. Observing with: ${activeLabel()}.`);
 			}
@@ -1590,10 +1560,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 				updateFooter(ctx);
 				return reply(`${receipt}\nIt checks once, starting with the next response. You hear back when it has finished, also when it found nothing. Observing with: ${activeLabel()}.`, true);
 			}
-			registry.addHead(gateway, name, {
-				withoutFile: source.kind === "inline" ? { instructions: source.instructions, tools: source.tools } : undefined,
-				endsWhen: lifetime.endsWhen,
-			});
+			registry.addHead(gateway, name);
 			return reply(`${receipt}\nObserving with: ${activeLabel()}.`, true);
 		}
 
@@ -1619,7 +1586,6 @@ export default function hydraExtension(pi: ExtensionAPI) {
 			}
 			const decision = decisionFromCompletion(params.delivery, params.message);
 			state.completion = decision;
-			state.done = params.done === true;
 			return {
 				content: [{ type: "text" as const, text: "Observation completed." }],
 				details: { action: params.action, changed: false },
@@ -1728,8 +1694,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 				for (let i = 0; i < items.length; i++) {
 					const item = items[i];
 					const tags = [
-						item.source === "project" ? "project" : item.source === "call" ? "no file" : null,
-						registry.endsWhen(item.name) !== undefined ? `until ${registry.endsWhen(item.name)}` : null,
+						item.source === "project" ? "project" : null,
 						item.autostart ? "autostart" : null,
 						headActs(item.tools) ? "tools" : null,
 					].filter((tag): tag is string => tag !== null);
@@ -1774,7 +1739,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 				.filter((name) => name.startsWith(partial))
 				.map((name) => {
 					const source = registry.get(name)?.source;
-					return { value: base + name, label: source === "project" ? `${name} (project)` : source === "call" ? `${name} (no file)` : name };
+					return { value: base + name, label: source === "project" ? `${name} (project)` : name };
 				});
 		},
 		handler: async (args, ctx) => {
@@ -1790,7 +1755,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 				if (ctx.hasUI) {
 					await openHeadPicker(ctx);
 				} else {
-					const roster = registry.list().map((head) => `  ${head.name} (${head.source === "call" ? "no file" : head.source}): ${head.description}`);
+					const roster = registry.list().map((head) => `  ${head.name} (${head.source}): ${head.description}`);
 					ctx.ui.notify(
 						[`hydra: active: ${headLabels().join(", ") || "none"}`, ...(roster.length > 0 ? ["available:", ...roster] : [`no heads in ${userHeadDir}`])].join("\n"),
 						"info",

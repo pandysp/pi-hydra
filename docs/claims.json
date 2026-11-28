@@ -33,7 +33,7 @@
         "fragment": "commit-point-observation"
       },
       "baseline": {
-        "codeHash": "3ca1c82b6a3216b9f9753e7e09188c1bed7e89704cfa363576bd69cb45f39bfd",
+        "codeHash": "51cd566c61341cc6254b33a84e16198df611855aea0179814bd567cd20a64ac3",
         "docHash": "fe26350c1f15551362a779eef9a1c245bb7ac5f63a592f76fdc5e4c1be0d8c5a"
       }
     },
@@ -89,8 +89,8 @@
         "fragment": "prompt-construction"
       },
       "baseline": {
-        "codeHash": "b445b8f0f22969d5a24299be1d19f093460e991d8cc0545c04e7564170275e8c",
-        "docHash": "03aed0975f369a46f80f3a5cd6fcac31a1df2eebb559112e13de6bd01af3f9c8"
+        "codeHash": "a44ef9ea48c8c3d2de33b909f613c7d68ad7d21b7ca8d89a8eafe76e0a183dc5",
+        "docHash": "5b250928a536562197a705a95a0cb3c3ba9f2e9434d1acafff18e964d33839f2"
       }
     },
     {
@@ -145,8 +145,8 @@
         "fragment": "delivery"
       },
       "baseline": {
-        "codeHash": "11e8b7c038bfa38434563f85ef6b615125b9785d7e68ff0f3700f1a67ac9b83c",
-        "docHash": "e63c6bbe2d6de96ea2f4020e56a604a2e3d24ac3508a003d36840f25d04ca93c"
+        "codeHash": "9195d8ab3a42ccfac3a7c746ae9952f3fe99936b99a9a51cee4b78d62e82fa21",
+        "docHash": "19e7ba91bed938279d37c3352e5c5122fb00c4026be6bb74009090aec3d4cac1"
       }
     },
     {
@@ -168,8 +168,8 @@
         "fragment": "heads-are-files"
       },
       "baseline": {
-        "codeHash": "2780d33ac6c0f79cdfbcb41d9b6dcad390558d9f2bdfb602abddb55fc1c4e5b2",
-        "docHash": "7ab4b0ebe68280a6ac825a7ecdc2672f1562e4d3fdd22fcb432fdbe7394f1536"
+        "codeHash": "880ab6986378d6a9fccebd5d2110d30619d0da454ddbc824df041bbd656666c2",
+        "docHash": "35549546e790c9924ed8d35bfde0246fd48f30b02f7b292f183cc84b125e3b75"
       }
     },
     {
@@ -196,8 +196,8 @@
         "fragment": "state-and-observability"
       },
       "baseline": {
-        "codeHash": "7581a502c3bfb652a85b7fec1f826bf0109ea95d7bfcd6cb2008a06d07a5dcf8",
-        "docHash": "a24dc0213d804bd6aaf582561a8c60de7b07f31505bca946610f823354529e17"
+        "codeHash": "ac493fc4ff043e32536f58210d6b15c359104a274ae3e4364767f18631cd3fd9",
+        "docHash": "bf348548f2124c8bfc12b2ad1c03b8c0d9f5fe691714f5ae2d1276753cda7110"
       }
     }
   ]

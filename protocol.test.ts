@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { validateToolArguments } from "@earendil-works/pi-ai";
 import {
 	completionFromHydraToolCalls,
 	hydraToolDescription,
@@ -99,30 +100,23 @@ describe("hydra tool protocol", () => {
 	it("reads an added head's source and lifetime into one exact shape", () => {
 		const add = (fields: Record<string, unknown>) =>
 			validateHydraToolParams({ action: "manage_heads", operation: "add", head: "cache-check", message: "why", ...fields } as never);
-		expect(add({})).toMatchObject({ source: { kind: "file" }, lifetime: { kind: "ongoing", endsWhen: undefined } });
+		expect(add({})).toMatchObject({ source: { kind: "file" }, lifetime: { kind: "ongoing" } });
 		expect(add({ lifetime: "once" })).toMatchObject({ source: { kind: "file" }, lifetime: { kind: "once" } });
-		expect(add({ ends_when: " the auth PR is merged " })).toMatchObject({ lifetime: { kind: "ongoing", endsWhen: "the auth PR is merged" } });
 		expect(add({ lifetime: "once", instructions: "Check the key.", tools: ["read"] })).toMatchObject({
 			source: { kind: "inline", instructions: "Check the key.", tools: ["read"] },
 			lifetime: { kind: "once" },
 		});
-		expect(add({ instructions: "Review each step.", ends_when: "the refactor is committed" })).toMatchObject({
-			source: { kind: "inline", tools: undefined },
-			lifetime: { kind: "ongoing", endsWhen: "the refactor is committed" },
-		});
+		expect(add({ lifetime: "once", instructions: "Check the key." })).toMatchObject({ source: { kind: "inline", tools: undefined } });
 	});
 
 	it.each([
-		[{ instructions: "Review." }, "a head without a file needs an end"],
-		[{ lifetime: "ongoing", instructions: "Review." }, "a head without a file needs an end"],
-		[{ lifetime: "once", ends_when: "x" }, 'lifetime "once" ends after one check and cannot take ends_when'],
+		[{ instructions: "Review." }, 'instructions need lifetime "once"'],
+		[{ lifetime: "ongoing", instructions: "Review." }, 'instructions need lifetime "once"'],
 		[{ lifetime: "once", tools: ["read"] }, "tools is only for a head without a file"],
 		[{ lifetime: "forever" }, "lifetime must be one of ongoing, once"],
 		[{ lifetime: "once", instructions: "   " }, "instructions must not be empty"],
-		[{ ends_when: "  " }, "ends_when must not be empty"],
 		[{ lifetime: "once", instructions: "x", head: "Bad Name" }, "is not a valid name for a head without a file"],
 		[{ lifetime: "once", instructions: "x", head: "none" }, "is not a valid name for a head without a file"],
-		[{ done: true }, "manage_heads does not accept done"],
 	])("rejects an invalid add: %j", (fields, error) => {
 		expect(() =>
 			validateHydraToolParams({ action: "manage_heads", operation: "add", head: "cache-check", message: "why", ...fields } as never),
@@ -130,7 +124,7 @@ describe("hydra tool protocol", () => {
 	});
 
 	it("keeps remove and complete_observation free of the add fields", () => {
-		for (const field of [{ lifetime: "once" }, { ends_when: "x" }, { instructions: "x" }, { tools: [] }]) {
+		for (const field of [{ lifetime: "once" }, { instructions: "x" }, { tools: [] }]) {
 			expect(() => validateHydraToolParams({ action: "manage_heads", operation: "remove", head: "q", message: "m", ...field } as never)).toThrow(
 				"manage_heads remove does not accept",
 			);
@@ -138,10 +132,27 @@ describe("hydra tool protocol", () => {
 				"complete_observation does not accept",
 			);
 		}
-		expect(validateHydraToolParams({ action: "complete_observation", delivery: "none", message: "", done: true })).toMatchObject({ done: true });
-		expect(() => validateHydraToolParams({ action: "complete_observation", delivery: "none", message: "", done: "yes" } as never)).toThrow(
-			"done must be true or false",
+	});
+
+	// Removed fields get what every unknown field gets: pi checks each tool
+	// call against the schema before Hydra sees it.
+	it.each([
+		["ends_when", { action: "manage_heads", operation: "add", head: "critic", ends_when: "the PR is merged", message: "m" }],
+		["done", { action: "complete_observation", delivery: "none", message: "", done: true }],
+		["invented", { action: "complete_observation", delivery: "none", message: "", invented: true }],
+	])("the schema rejects %s like any field it does not know", (field, args) => {
+		const tool = { name: "hydra", description: "", parameters: hydraToolParameters };
+		expect(() => validateToolArguments(tool, { type: "toolCall", id: "1", name: "hydra", arguments: args })).toThrow(
+			new RegExp(`${field}: schema is false[\\s\\S]*must not have additional properties`),
 		);
+	});
+
+	it("reads a cached completion that still says done as one without it", () => {
+		expect(
+			completionFromHydraToolCalls([
+				{ type: "toolCall", name: "hydra", arguments: { action: "complete_observation", delivery: "steer", message: "Fix it.", done: true } },
+			]),
+		).toEqual({ action: "complete_observation", delivery: "steer", message: "Fix it." });
 	});
 
 	it("rejects deprecated print in live and cached completions", () => {
