@@ -21,6 +21,7 @@ import {
 	isOpenAIResponsesPayload,
 	isValidHeadName,
 	mergeObservationPayload,
+	requestSetsEffort,
 	mergeOpenAIObservationPayload,
 	parseDecision,
 	parseEnumeratedDecision,
@@ -542,6 +543,19 @@ describe("mergeObservationPayload", () => {
 
 	it("refuses a head request that sets an effort when the driver's request sets none", () => {
 		expect(() => mergeObservationPayload(capturedFixture(), [promptTail(), effort("high")])).toThrow("the model changed since it was captured");
+	});
+
+	// pi-ai 1.8 sends no effort for a call without a thinking level; a head
+	// called that way would think at the model's default instead of the
+	// driver's effort. pi session 71e424e8 head pi18-port, 2026-12-08
+	it("refuses a head request that sets no effort when the driver's request sets one", () => {
+		expect(() => mergeObservationPayload(capturedWithEffort("medium"), [promptTail()])).toThrow("the head was called without a thinking level");
+	});
+
+	it("tells whether the driver's request set an effort, which decides whether a head asks for a thinking level", () => {
+		expect(requestSetsEffort(capturedWithEffort("medium"))).toBe(true);
+		expect(requestSetsEffort(capturedFixture())).toBe(false);
+		expect(requestSetsEffort({ input: [] })).toBe(false);
 	});
 
 	it("advances the marker to the loop frontier once tool turns are appended, dropping the TTL", () => {
