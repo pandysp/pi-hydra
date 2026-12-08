@@ -68,8 +68,10 @@ For headless runs, use `--hydra-heads quality,security`.
 
 ## Flue agents
 
-The same judge heads can review [Flue](https://flueframework.com/) agents with
-[flue-hydra](https://github.com/pandysp/flue-hydra), a separate package built on pi-hydra's core.
+The same judge heads can review [Flue](https://flueframework.com/) 2 agents with
+[flue-hydra](https://github.com/pandysp/flue-hydra) 0.1.x, a separate package built on pi-hydra's core.
+**Flue 3 support is in progress here in pi-hydra**, on Pi Durable, the runtime Flue 3 is built on. flue-hydra is deprecated.
+<!-- pi da09a258, 2026-12-08 -->
 
 ## Heads are Markdown files
 
