@@ -66,12 +66,30 @@ Choose heads at any time:
 
 For headless runs, use `--hydra-heads quality,security`.
 
-## Flue agents
+## Pi Durable and Flue 3 agents
 
-The same judge heads can review [Flue](https://flueframework.com/) 2 agents with
-[flue-hydra](https://github.com/pandysp/flue-hydra) 0.1.x, a separate package built on pi-hydra's core.
-**Flue 3 support is in progress here in pi-hydra**, on Pi Durable, the runtime Flue 3 is built on. flue-hydra is deprecated.
-<!-- pi da09a258, 2026-12-08 -->
+<!-- pi session 71e424e8-367a-426a-98f1-d137fa80fd84, 2026-12-08 -->
+The same judge heads (`tools: []`) can check the answers of a [Pi Durable](https://github.com/earendil-works/pi/tree/main/packages/durable) conversation or a [Flue](https://flueframework.com/) 3 agent before they stand. A finding sends the agent back to work in the same run, at most `maxRounds` times (default 3).
+
+```ts
+import { useModel } from "@flue/runtime";
+import { useHydra } from "pi-hydra/flue";
+
+export function Reviewer() {
+  useModel("anthropic/claude-opus-5-5");
+  useHydra(["./heads/security.md"]);
+  return "Review the pull request.";
+}
+```
+
+For a Pi Durable harness without Flue, select `hydraExtension({ heads })` from `pi-hydra/durable`. Install `@earendil-works/pi-durable` at the version your Flue release depends on (1.8.0 for `@flue/runtime` 3.0.0-beta.1). The pi packages for the terminal (`pi-coding-agent`, `pi-tui`, `pi-agent-core`) are not needed.
+
+- **What the agent sees:** findings arrive as one user message, `<pi-hydra>…</pi-hydra>`. Flue's SDK and `@flue/react` show it as a `pi.user` message, not a `user` one, and the rejected answer stays in the transcript before it.
+- **What your code reads:** every check writes a `pi-hydra.review` entry; `readReviews(view.entries)` returns them, with each head's outcome, findings, cache use and whether the answer stood with findings open (`unresolved`). An answer without a review entry was not checked. `reply.text` is the final answer only.
+- **Crashes:** the check is durable. A crash resumes it without generating the answer again; a head that already answered is not asked again.
+- **Providers:** Anthropic. Codex is built but waits for its cache numbers to be accepted ([measurements](docs/providers.md#pi-durable-and-flue-3)); until then its checks fail as `unsupported-api`.
+
+How it works is in [Architecture](docs/architecture.md#pi-durable-and-flue-3). [flue-hydra](https://github.com/pandysp/flue-hydra) 0.1.x, for Flue 2, is deprecated.
 
 ## Heads are Markdown files
 

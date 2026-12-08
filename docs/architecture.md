@@ -162,9 +162,25 @@ Codex shares the architecture above but has different handoff, session, transpor
 
 Provider-specific limits and evidence are in [Provider limits](providers.md#provider-limits). Mid-generation observation remains future work because partial output has no cache-parity prefix.
 
+## Pi Durable and Flue 3
+
+<!-- pi session 71e424e8-367a-426a-98f1-d137fa80fd84, 2026-12-08 -->
+`pi-hydra/durable` runs judge heads (`tools: []`) in a [Pi Durable](https://github.com/earendil-works/pi/tree/main/packages/durable) conversation, and `pi-hydra/flue` mounts that extension on a [Flue 3](https://flueframework.com/) agent. Heads check each final answer before it stands; nothing runs mid-run.
+
+```text
+answer → onYield: one durable review task → every head in parallel → review entry → the answer stands, or the run continues
+```
+
+- **The request is rebuilt, not captured.** Pi Durable has no captured payload to replay. The review rebuilds the main assistant's request from the conversation (`runtime.context()`, up to the answer) with the same model, thinking level (recorded on the answer), stream settings and provider session, through `runtime.models`, which also brings the main assistant's credentials. pi-ai serializes it the same way, so the head's request starts with the main assistant's request as pi-ai built it. That is also the wire unless pi-ai uses Anthropic message threads (on `api.anthropic.com`): there the main assistant sends only the new messages as a thread continuation, and the measurements show the head reading the same cache entries ([Pi Durable and Flue 3](providers.md#pi-durable-and-flue-3)). On Anthropic the cache mark moves onto the answer, as in the [payload merge](#payload-merge); on Codex the answering rules follow the instruction as a developer message.
+- **Fingerprint.** `beforeProviderRequest` stores a hash of each request as it left (without cache marks and effort messages) in a memo of its generation task. The review compares it with the start of each head's request and records `prefix: "mismatch"` when they differ, for example because another extension changed the request before Hydra saw it. The check still runs. An extension whose hook runs after Hydra's cannot be seen.
+- **Heads are replays.** A head uses the main assistant's provider session with `disableContinuation`: on Anthropic, pi-ai would otherwise send the head as a continuation of the main assistant's message thread, which cuts the cache mark off and uses up the thread the main assistant's next request continues.
+- **Durable state.** Each head's result is a memo of the review task, so after a crash a head that answered is not asked again (one that was still running is asked again). The review writes one `pi-hydra.review` entry (no model content, so clients and the model don't see it) and completes with `{ continue }` or lets the answer stand. Rounds and what each head already said come from the run's earlier review entries, not from memory.
+- **Which conversations.** The extension reviews every conversation that selects it, unless `reviews` narrows it. Flue's subagents select the root agent's extensions, so `pi-hydra/flue` reviews the root conversation only.
+- **An answer without a review entry was not checked.** A review that fails as a whole (a bug, not a failed head) is reported by Pi, and the answer stands without an entry.
+
 ## Module map
 
-There is no build step; Pi loads the TypeScript through jiti.
+Pi loads the TypeScript through jiti, with no build step. The Node entry points `pi-hydra/durable` and `pi-hydra/flue` are compiled to `dist/` when the package is packed (`npm run build`).
 
 | Module | Responsibility |
 |---|---|
@@ -176,6 +192,9 @@ There is no build step; Pi loads the TypeScript through jiti.
 | `judge.ts` | Check answers from heads without tools and name how a failed one failed |
 | `delivery.ts` | Delivery ledger and routing |
 | `utils.ts` | Shared types and pure prompt, parsing, guard, and payload logic |
+| `durable.ts` | The Pi Durable extension: review task, fingerprint hook, review entries |
+| `flue.ts` | `useHydra()` for Flue 3 agents |
+| `test/flue-agent.ts` | A Flue 3 agent the end-to-end tests run, crash and resume as a process |
 
 Setup and checks are in [CONTRIBUTING.md](../CONTRIBUTING.md).
 

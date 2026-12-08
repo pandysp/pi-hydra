@@ -43,6 +43,8 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
       - run: npm install -g npm@latest
+      # prepack compiles dist/ for pi-hydra/durable and pi-hydra/flue with the pinned TypeScript (pi session 71e424e8, 2026-12-08).
+      - run: npm ci
       - name: Tag matches package.json
         run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
       - run: npm publish --provenance --access public

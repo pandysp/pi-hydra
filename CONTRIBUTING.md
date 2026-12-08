@@ -46,7 +46,7 @@ npm test
 - Keep pure logic in its matching root module and test it there.
 - Match the style of the file you edit.
 
-[flue-hydra](README.md#flue-agents) uses `utils.ts`, `judge.ts` and `delivery.ts` from a pinned commit of this repository. If you change what they export or how heads are prompted, flue-hydra gets the change when it next moves its pin.
+`pi-hydra/durable` and `pi-hydra/flue` (`durable.ts`, `flue.ts`) use the same `utils.ts`, `judge.ts` and `delivery.ts` as the pi extension, so a change to how heads are prompted reaches them too. Their tests (`durable.test.ts`) run real Flue 3 and the real pi-ai Anthropic provider against a fake server, each agent as its own process so a test can crash and resume it. A fake server has no Anthropic message threads unless a test turns them on, so a change to how heads send requests also needs a live check on `api.anthropic.com` ([Pi Durable and Flue 3](docs/providers.md#pi-durable-and-flue-3)). <!-- pi session 71e424e8, 2026-12-08 -->
 
 ## What's welcome
 
@@ -74,6 +74,6 @@ You don't need the `openai-cache-clean` branch. It holds earlier research and it
 
 Pushing a `v<version>` tag makes GitHub Actions publish to npm, with a provenance record and no token.
 
-1. Move the `Unreleased` entries in `CHANGELOG.md` under the new version, set the same version in `package.json`, and merge that to `main`.
+1. Move the `Unreleased` entries in `CHANGELOG.md` under the new version, set the same version in `package.json`, and merge that to `main`. `npm publish` compiles `dist/` for `pi-hydra/durable` and `pi-hydra/flue` first (`prepack`).
 2. Tag the merge commit and push the tag: `git tag v<version> && git push origin v<version>`.
 3. The `publish` job checks that the tag matches `package.json`, runs the checks and tests, and publishes. `npm view pi-hydra _npmUser` should then name GitHub Actions.
