@@ -143,7 +143,7 @@ describe("hydra tool protocol", () => {
 	])("the schema rejects %s like any field it does not know", (field, args) => {
 		const tool = { name: "hydra", description: "", parameters: hydraToolParameters };
 		expect(() => validateToolArguments(tool, { type: "toolCall", id: "1", name: "hydra", arguments: args })).toThrow(
-			new RegExp(`${field}: schema is false[\\s\\S]*must not have additional properties`),
+			new RegExp(`- ${field}: unknown field`),
 		);
 	});
 
