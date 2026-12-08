@@ -1121,7 +1121,7 @@ export function mergeOpenAIObservationPayload(
 /**
  * The comparable part of a request: everything except cache marks, the form
  * of a message's text and, on Anthropic, the effort messages pi-ai adds.
- * With `count`, only the first `count` messages (or input items) are kept,
+ * With `count`, only the first `count` messages are kept,
  * which cuts a head's request back to the main assistant's. Returns null for
  * a request shape it does not know, or a request shorter than `count`.
  */
@@ -1140,13 +1140,6 @@ export function requestPrefix(payload: unknown, count?: number): { key: string; 
 			if (typeof message.content === "string") message.content = [{ type: "text", text: message.content }];
 		}
 		return { key: JSON.stringify({ ...rest, messages: prefix }), count: prefix.length };
-	}
-	if (isOpenAIResponsesPayload(payload)) {
-		const { input, ...rest } = payload;
-		if (count !== undefined && input.length < count) return null;
-		const prefix = structuredClone(count === undefined ? input : input.slice(0, count));
-		stripPromptCacheBreakpoints(prefix);
-		return { key: JSON.stringify({ ...rest, input: prefix }), count: prefix.length };
 	}
 	return null;
 }
@@ -1171,23 +1164,4 @@ export function markRebuiltObservation(payload: AnthropicPayload): AnthropicPayl
 		target.cache_control = stripped ?? { type: "ephemeral" };
 	}
 	return rebuilt;
-}
-
-/**
- * The same for a head's OpenAI Responses request: the answering rules go in a
- * developer message right after the instruction, as on Pi
- * (mergeOpenAIObservationPayload), and no cache marks.
- */
-export function envelopeRebuiltObservation(payload: OpenAIResponsesPayload, envelope: string): OpenAIResponsesPayload {
-	const promptIndex = payload.input.findLastIndex(
-		(item) => typeof item === "object" && item !== null && (item as { role?: unknown }).role === "user",
-	);
-	if (promptIndex === -1) {
-		throw new Error("the head's request has no head instruction");
-	}
-	return mergeOpenAIObservationPayload(
-		{ ...payload, input: payload.input.slice(0, promptIndex) },
-		payload.input.slice(promptIndex),
-		envelope,
-	);
 }

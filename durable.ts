@@ -23,18 +23,12 @@ import { DeliveryLedger } from "./delivery.ts";
 import { classifyJudgeResponse, JUDGE_ERROR_DESCRIPTIONS } from "./judge.ts";
 import type { JudgeErrorKind } from "./judge.ts";
 import {
-	buildEnumeratedJudgeObservationEnvelope,
 	buildEnumeratedJudgeObservationPrompt,
-	envelopeRebuiltObservation,
 	headActs,
-	headInstructions,
 	isAnthropicPayload,
-	isFullInputTransport,
-	isOpenAIResponsesPayload,
 	markRebuiltObservation,
 	parseHeadFile,
 	requestPrefix,
-	usesSplitObservationHandoff,
 } from "./utils.ts";
 import type { HeadDefinition } from "./utils.ts";
 
@@ -44,9 +38,10 @@ const DURABLE_DELIVERY_GUIDANCE =
 
 /**
  * Provider APIs whose requests heads can rebuild with the main assistant's cache, measured live
- * (docs/providers.md#pi-durable-and-flue-3). The Codex path below is built and was measured on
- * 2026-12-08, but Codex counts as supported only once its cache numbers are accepted; until then a
- * Codex conversation's checks fail as `unsupported-api`, with no uncached fallback.
+ * (docs/providers.md#pi-durable-and-flue-3). Codex was built and measured on 2026-12-08 (the commit
+ * before the one that removed it) and counts as supported only once its cache numbers are
+ * accepted; until then a Codex conversation's checks fail as `unsupported-api`, with no uncached
+ * fallback.
  */
 const SUPPORTED_APIS: readonly string[] = ["anthropic-messages"];
 
@@ -65,7 +60,7 @@ export interface HydraOptions {
 	reviews?: (api: HookApi) => boolean;
 }
 
-export type HeadErrorKind = JudgeErrorKind | "unsupported-api" | "transport" | "exception";
+export type HeadErrorKind = JudgeErrorKind | "unsupported-api" | "exception";
 
 /** One head's check of one answer. */
 export type HeadRecord = {
@@ -237,22 +232,10 @@ async function checkHead(
 		return { record: failedRecord(head.name, "unsupported-api", `provider API ${model.api} is not supported here (supported: ${SUPPORTED_APIS.join(", ")}); heads would not read the main assistant's cache`), prefix: "unknown" };
 	}
 	const stream = runtime.settings.stream;
-	// Codex routes its cache by provider session. A head can share the main
-	// assistant's session only while the main assistant sends its full input on
-	// every request (docs/providers.md#session-sharing). Without that, a head
-	// would read nothing from the cache, so it does not run.
-	if (model.api === "openai-codex-responses" && !isFullInputTransport(stream.transport ?? "auto")) {
-		return { record: failedRecord(head.name, "transport", `Codex heads need the conversation's stream transport set to "websocket" or "sse"; it is "${stream.transport ?? "auto"}"`), prefix: "unknown" };
-	}
 	const sessionId = (await runtime.snapshot(ProviderDoc, runtime.conversationId, context))?.sessionId;
 	if (sessionId === undefined) return { record: failedRecord(head.name, "exception", "the conversation has no provider session (pi.provider)"), prefix: "unknown" };
 
-	const delivered = ledger.contextFor(head.name);
-	const split = usesSplitObservationHandoff(model.api, model.provider);
-	const prompt = split
-		? headInstructions(head.prompt)
-		: buildEnumeratedJudgeObservationPrompt(head.name, head.prompt, delivered, DURABLE_DELIVERY_GUIDANCE);
-	const envelope = split ? buildEnumeratedJudgeObservationEnvelope(head.name, delivered, DURABLE_DELIVERY_GUIDANCE) : undefined;
+	const prompt = buildEnumeratedJudgeObservationPrompt(head.name, head.prompt, ledger.contextFor(head.name), DURABLE_DELIVERY_GUIDANCE);
 	// The conversation through the answer: what the main assistant's request held, plus the answer.
 	const view = await runtime.context(runtime.conversationId, context, { at: answerId });
 	const level = answer.thinkingLevel;
@@ -264,11 +247,10 @@ async function checkHead(
 			{
 				...stream,
 				signal: runtime.signal,
-				// The main assistant's session, so the request is the same (Anthropic's thread beta, Codex's
-				// cache routing), but as a replay: pi-ai neither continues nor replaces the session's
-				// Anthropic message thread, which the main assistant's next request continues. As a thread
-				// continuation the head would send only its instruction, and its cache mark on the answer
-				// would be cut off. (Codex keeps no such state on the full-input transports required above.)
+				// The main assistant's session, so the request is the same (Anthropic's thread beta), but as
+				// a replay: pi-ai neither continues nor replaces the session's message thread, which the main
+				// assistant's next request continues. As a thread continuation the head would send only its
+				// instruction, and its cache mark on the answer would be cut off.
 				sessionId,
 				disableContinuation: true,
 				...(level === undefined || level === "off" ? {} : { reasoning: level }),
@@ -277,8 +259,7 @@ async function checkHead(
 						const seen = requestPrefix(payload, fingerprint.count);
 						prefix = seen !== null && (await sha256(seen.key)) === fingerprint.hash ? "match" : "mismatch";
 					}
-					if (model.api === "anthropic-messages" && isAnthropicPayload(payload)) return markRebuiltObservation(payload);
-					if (model.api === "openai-codex-responses" && isOpenAIResponsesPayload(payload)) return envelopeRebuiltObservation(payload, envelope!);
+					if (isAnthropicPayload(payload)) return markRebuiltObservation(payload);
 					throw new Error(`pi-ai built an unexpected ${model.api} request for the head`);
 				},
 			},
