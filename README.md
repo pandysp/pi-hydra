@@ -86,6 +86,7 @@ For a Pi Durable harness without Flue, select `hydraExtension({ heads })` from `
 
 - **What the agent sees:** findings arrive as one user message, `<pi-hydra>…</pi-hydra>`. Flue's SDK and `@flue/react` show it as a `pi.user` message, not a `user` one, and the rejected answer stays in the transcript before it.
 - **What your code reads:** every check writes a `pi-hydra.review` entry; `readReviews(view.entries)` returns them, with each head's outcome, findings, cache use and whether the answer stood with findings open (`unresolved`). An answer without a review entry was not checked. `reply.text` is the final answer only.
+- **Showing a rejected answer:** each review names the answer it checked: `answer` is that answer's entry id, the `entryId` of the assistant message in Flue's SDK and `@flue/react`. A review with `continued: true` sent its answer back, and the next assistant message is the correction. A chat UI can fold or mark such answers, and show the `<pi-hydra>` `pi.user` message as a reviewer's note or hide it. <!-- pi session 71e424e8, 2026-12-08 -->
 - **Crashes:** the check is durable. A crash resumes it without generating the answer again; a head that already answered is not asked again.
 - **Providers:** Anthropic. Codex is built but waits for its cache numbers to be accepted ([measurements](docs/providers.md#pi-durable-and-flue-3)); until then its checks fail as `unsupported-api`.
 

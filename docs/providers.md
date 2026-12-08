@@ -165,12 +165,12 @@ The per-check records of these runs and of the form comparison above are in [`ex
 ### Pi Durable and Flue 3
 
 <!-- pi session 71e424e8-367a-426a-98f1-d137fa80fd84, 2026-12-08 -->
-Measured December 8, 2026 with `pi-hydra/flue` on Flue 3.0.0-beta.1 and pi-ai 1.8.0, subscription logins, low thinking, one judge head and a prefix of about 7K tokens (Anthropic) and 5K (Codex): an agent whose multiply tool is wrong, as in flue-hydra's October measurements. Each check is the agent's last request, its answer and the head prompt.
+Measured December 8, 2026 (Anthropic 4 runs, then 20 more with 90–93% read and none missing; Codex 32 runs) with `pi-hydra/flue` on Flue 3.0.0-beta.1 and pi-ai 1.8.0, subscription logins, low thinking, one judge head and a prefix of about 7K tokens (Anthropic) and 5K (Codex): an agent whose multiply tool is wrong, as in flue-hydra's October measurements. Each check is the agent's last request, its answer and the head prompt.
 
 | Provider | First check of an answer | Check after a correction |
 |---|---|---|
 | Anthropic, Opus 5.5 | 7,216 of 7,953–8,104 read from cache in 4/4 runs (89–91%); the answer written to cache (110–261), the head prompt (627) new; $0.008–0.013, 2.7–3.6 s | 7,597 and 7,625 of 8,504–8,537 read (89%, 2 runs) |
-| Codex, GPT-5.6 Luna, `websocket`, heads on the agent's session | 4,352 of 4,938 or 5,120 of 5,687 read (88–90%) in 9/12 runs, **0 in 3/12**; 1.9–6.4 s | 4,352–5,120 of 5,070–5,932 read (85–88%) in 8/9, 0 in 1/9 |
+| Codex, GPT-5.6 Luna, `websocket`, heads on the agent's session | 88–98% read in 27/32 runs, **0 in 5/32**; 1.9–6.4 s | 85–89% read in 20/22, 0 in 2/22 |
 
 For comparison, October 1–2 on Flue 2 (flue-hydra): Anthropic read about 88% on the first check and 86–88% after a correction; Codex GPT-5.5 read 91% or 65% on the first check, 0 in 2 of 25, and 63% after a correction, 0 in 1 of 24. Codex counts as supported only once its numbers are accepted; until then `pi-hydra/durable` refuses it.
 
@@ -179,7 +179,7 @@ Two things matter for the cache here, both found in these measurements:
 - **Message threads.** With a session id, pi-ai 1.8 sends Anthropic requests as continuations of a server-side message thread, carrying only the new messages. A head sent on the agent's session became a continuation of the agent's thread: its cache mark on the answer was cut off (nothing written, the answer paid as new input) and the agent's next request had to start a new thread. Heads now go out as full replays (`disableContinuation`). Measured with a tool round on Opus 5.5: the replay read 7,167 and wrote the answer (290), a second head read 7,457, and the agent's next request was still a thread continuation and read 7,457 too.
 - **Text form.** pi-ai sends the newest user message as a text block, to mark it, and as a plain string once it is older. Anthropic reads both from the same cache entry: a head with the string form read the 6,636 tokens the block form had written.
 
-In 2 of the 12 Codex runs the head asked for a tool and the check failed; in 2 more it found nothing. The wrong answer then stood: heads are models and can miss.
+The heads' catch rate on a wrong first answer: Anthropic 4 of 4 in 20 runs (in the other 16 the agent fixed the tool's result itself), Codex 19 of 32. In 8 of the Codex runs the head asked for the agent's tool, which a judge head cannot run, and the check failed; in 5 it found nothing. That, not the cache, is why Codex stays refused. <!-- pi session 71e424e8, 2026-12-08 -->
 
 ### Interpreting the numbers
 
