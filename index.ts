@@ -1101,13 +1101,13 @@ export default function hydraExtension(pi: ExtensionAPI) {
 	// matches what the driver had. A head file's `tools:` list then narrows
 	// what will actually run. Anything outside it gets pi's ordinary "tool not
 	// found" answer and the head carries on.
-	let standardObservationTools: AgentTool[] | null = null;
+	let standardObservationTools: AgentTool<any>[] | null = null;
 	function observationTools(
 		ctx: ExtensionContext,
 		allowed: string[],
 		job: Observation,
 		state: ObservationToolState,
-	): AgentTool[] {
+	): AgentTool<any>[] {
 		if (!standardObservationTools) {
 			standardObservationTools = [
 				createReadTool(ctx.cwd),
