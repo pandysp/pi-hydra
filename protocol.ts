@@ -1,4 +1,4 @@
-import { StringEnum, Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { EXECUTABLE_TOOL_NAMES, HEAD_LIFETIMES, isValidHeadName, OBSERVATION_DELIVERIES, OBSERVER_DELIVERY_GUIDANCE } from "./utils.ts";
 import type { HeadLifetimeName, ObservationDelivery } from "./utils.ts";
 
@@ -12,6 +12,18 @@ import type { HeadLifetimeName, ObservationDelivery } from "./utils.ts";
  * correcting themselves after being told off. Flattening it keeps the same
  * rules and the same public shape without provoking that.
  */
+// pi-ai's StringEnum, kept here: since pi-ai 1.8 it returns a pi-schema type,
+// which TypeBox's Type.Object cannot type. The JSON schema is the same.
+// pi session 71e424e8, 2026-12-08
+function StringEnum<const T extends readonly string[]>(values: T, options?: { description?: string; default?: T[number] }) {
+	return Type.Unsafe<T[number]>({
+		type: "string",
+		enum: values,
+		...(options?.description && { description: options.description }),
+		...(options?.default && { default: options.default }),
+	});
+}
+
 export const hydraToolParameters = Type.Object(
 	{
 		action: StringEnum(["manage_heads", "complete_observation"] as const, {

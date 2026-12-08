@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { InMemoryCredentialStore, Type } from "@earendil-works/pi-ai";
+import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { streamSimple } from "@earendil-works/pi-ai/compat";
 import type { AssistantMessage, Model, ToolCall } from "@earendil-works/pi-ai";
 import { createAgentSession, DefaultResourceLoader, initTheme, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
@@ -525,7 +526,7 @@ describe("Pi consumer context and session", () => {
 		await h.session.prompt("Add the watcher.");
 		await h.session.waitForIdle();
 		expect(h.driverPayloads).toHaveLength(2);
-		expect(JSON.stringify(h.driverPayloads[1].messages)).toMatch(/ends_when: schema is false.*must not have additional properties/);
+		expect(JSON.stringify(h.driverPayloads[1].messages)).toMatch(/- ends_when: unknown field/);
 		expect(JSON.stringify(h.entries("hydra-config"))).not.toContain("watcher");
 		expect(h.errors).toEqual([]);
 	});
@@ -647,12 +648,16 @@ describe("Pi's cache refresh", () => {
 		expect(h.entries("hydra-call").map(entry => (entry as { data: { kind?: string } }).data.kind)).toContain("run-end");
 	});
 
-	it("Pi's catalog gives a cache lifetime only to Anthropic models, the ones whose refresh Hydra recognizes", async () => {
+	// Pi 1.8's catalog also gives one to Radius's Claude models (pi-messages).
+	// Hydra does not observe that route, so their refreshes never reach a head;
+	// Hydra still warns about them. pi session 71e424e8 head pi18-port, 2026-12-08
+	it("Pi's catalog gives a cache lifetime only to Anthropic models, the ones whose refresh Hydra recognizes, and to Radius, which Hydra does not observe", async () => {
 		const agentDir = mkdtempSync(join(process.cwd(), ".consumer-test-"));
 		cleanups.push(async () => rmSync(agentDir, { recursive: true, force: true }));
 		const modelRuntime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, modelsStorePath: join(agentDir, "models-store.json"), allowModelNetwork: false });
 		const refreshed = modelRuntime.getAllModels().filter(model => "promptCache" in model && model.promptCache && Object.keys(model.promptCache).length > 0);
 		expect(refreshed.length).toBeGreaterThan(0);
-		expect(new Set(refreshed.map(model => (model as Model<"anthropic-messages">).api))).toEqual(new Set(["anthropic-messages"]));
+		expect(new Set(refreshed.map(model => (model as Model<"anthropic-messages">).api))).toEqual(new Set(["anthropic-messages", "pi-messages"]));
+		expect(new Set(refreshed.filter(model => (model as Model<any>).api === "pi-messages").map(model => model.provider))).toEqual(new Set(["radius"]));
 	});
 });

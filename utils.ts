@@ -929,12 +929,29 @@ const isEffortMessage = (message: PayloadMessage) =>
  */
 function adoptDriverEffort(captured: PayloadMessage[], headMessages: PayloadMessage[]): void {
 	const driverEffort = captured.filter(isEffortMessage).at(-1)?.output_config;
-	for (const message of headMessages.filter(isEffortMessage)) {
+	const headEffort = headMessages.filter(isEffortMessage);
+	// pi session 71e424e8 head pi18-port, 2026-12-08: since pi-ai 1.8 a head
+	// call without a thinking level gets no effort at all, so check both ways.
+	if (driverEffort !== undefined && headEffort.length === 0) {
+		throw new Error("the driver's request sets an effort, but the head's request does not; the head was called without a thinking level");
+	}
+	for (const message of headEffort) {
 		if (driverEffort === undefined) {
 			throw new Error("the head's request sets an effort, but the driver's request does not; the model changed since it was captured");
 		}
 		message.output_config = structuredClone(driverEffort);
 	}
+}
+
+/**
+ * Whether the driver's request set a thinking effort. pi-ai 1.8 writes the
+ * effort messages only when the call asks for a thinking level, so a head
+ * replaying such a request has to ask for one too. Which level does not
+ * matter: the head takes the driver's effort anyway (adoptDriverEffort).
+ * pi session 71e424e8 head pi18-port, 2026-12-08
+ */
+export function requestSetsEffort(payload: unknown): boolean {
+	return isAnthropicPayload(payload) && payload.messages.some(isEffortMessage);
 }
 
 /**

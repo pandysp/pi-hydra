@@ -69,6 +69,7 @@ import {
 	isAnthropicPayload,
 	isOpenAIResponsesPayload,
 	mergeObservationPayload,
+	requestSetsEffort,
 	mergeOpenAIObservationPayload,
 	parseDecision,
 	parseHeadList,
@@ -745,11 +746,17 @@ export default function hydraExtension(pi: ExtensionAPI) {
 			credential = current.credential;
 		}
 
+		// A head thinks as hard as the driver. pi-ai 1.8 sends Anthropic's
+		// effort only when the call asks for a thinking level; the level asked
+		// for here is a placeholder, replaced by the effort the driver's
+		// request was sent with (utils.ts, adoptDriverEffort).
+		// pi session 71e424e8 head pi18-port, 2026-12-08
+		const reasoning = requestSetsEffort(job.payload) ? ("high" as const) : undefined;
 		const t0 = Date.now();
 		const outcome =
 			job.completionMode === "enum"
-				? await runJudgeObservation(job, model, credential, observationSessionId, onPayload, signal)
-				: await runObservationLoop(job, model, credential, observationSessionId, onPayload, signal);
+				? await runJudgeObservation(job, model, credential, observationSessionId, reasoning, onPayload, signal)
+				: await runObservationLoop(job, model, credential, observationSessionId, reasoning, onPayload, signal);
 		if (!outcome || signal.aborted || job.branchGeneration !== branchGeneration) {
 			return;
 		}
@@ -873,6 +880,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 		model: Model<"anthropic-messages" | "openai-codex-responses" | "openai-responses">,
 		credential: ChatGPTCredential | undefined,
 		sessionId: string | undefined,
+		reasoning: "high" | undefined,
 		onPayload: (built: unknown) => unknown,
 		signal: AbortSignal,
 	): Promise<ObserveOutcome | null> {
@@ -892,6 +900,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 				headers: current?.headers,
 				sessionId,
 				transport: model.api === "openai-codex-responses" ? ("websocket" as const) : undefined,
+				reasoning,
 				onPayload,
 				signal,
 			};
@@ -934,6 +943,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 		model: Model<"anthropic-messages" | "openai-codex-responses" | "openai-responses">,
 		credential: ChatGPTCredential | undefined,
 		sessionId: string | undefined,
+		reasoning: "high" | undefined,
 		onPayload: (built: unknown) => unknown,
 		signal: AbortSignal,
 	): Promise<ObserveOutcome | null> {
@@ -983,6 +993,7 @@ export default function hydraExtension(pi: ExtensionAPI) {
 					// websocket has never misbehaved.
 					sessionId,
 					transport: model.api === "openai-codex-responses" ? "websocket" : undefined,
+					reasoning,
 					onPayload,
 					convertToLlm: (agentMessages) =>
 						headLoopMessages(agentMessages, model.api === "anthropic-messages", (role) =>
@@ -1101,13 +1112,13 @@ export default function hydraExtension(pi: ExtensionAPI) {
 	// matches what the driver had. A head file's `tools:` list then narrows
 	// what will actually run. Anything outside it gets pi's ordinary "tool not
 	// found" answer and the head carries on.
-	let standardObservationTools: AgentTool[] | null = null;
+	let standardObservationTools: AgentTool<any>[] | null = null;
 	function observationTools(
 		ctx: ExtensionContext,
 		allowed: string[],
 		job: Observation,
 		state: ObservationToolState,
-	): AgentTool[] {
+	): AgentTool<any>[] {
 		if (!standardObservationTools) {
 			standardObservationTools = [
 				createReadTool(ctx.cwd),
@@ -1319,7 +1330,8 @@ export default function hydraExtension(pi: ExtensionAPI) {
 		// one-token cap. That replay is not the driver's work: capturing it would
 		// replace the request a head reviews and lose the run-end check. Pi only
 		// refreshes models with a cache lifetime, which its catalog gives only to
-		// Anthropic models; they carry the cap as `max_tokens`. A real request can
+		// Anthropic models (and, since Pi 1.8, to Radius's pi-messages route, which
+		// Hydra does not observe); they carry the cap as `max_tokens`. A real request can
 		// carry the same cap when the context is nearly full. It adds messages,
 		// unless it is a retry, which starts a new run. So only a one-token copy of
 		// a request already captured in this run is skipped.

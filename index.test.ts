@@ -1128,7 +1128,7 @@ describe("heads with an end: lifetime once", () => {
 			answer([tool("hydra", { action: "complete_observation", delivery: "steer", message: "FINDING" })], "toolUse"),
 		);
 		await h.waitCalls(1);
-		expect(JSON.stringify(h.payloads[1])).toMatch(/done: schema is false.*must not have additional properties/);
+		expect(JSON.stringify(h.payloads[1])).toMatch(/- done: unknown field/);
 		expect(h.calls()[0]).toMatchObject({ action: "steer", iterations: 2 });
 		expect(h.configs().at(-1)?.heads).toEqual(["critic"]);
 		expect(h.steers()).toEqual(["[pi-hydra critic] FINDING"]);
