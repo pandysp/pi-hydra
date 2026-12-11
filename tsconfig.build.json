@@ -1,0 +1,12 @@
+{
+	"//": "Builds the Node entry points pi-hydra/durable and pi-hydra/flue into dist/. pi session 71e424e8, 2026-12-08",
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"noEmit": false,
+		"declaration": true,
+		"rewriteRelativeImportExtensions": true,
+		"outDir": "dist"
+	},
+	"include": [],
+	"files": ["durable.ts", "flue.ts"]
+}

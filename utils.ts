@@ -959,12 +959,13 @@ export function requestSetsEffort(payload: unknown): boolean {
  * driver's tool results. Everything before it is the driver's last turn,
  * everything after it is the head's own work.
  */
+// A user message that is not tool results: where a head's instruction starts.
+const isHeadPrompt = (message: PayloadMessage) =>
+	message.role === "user" &&
+	!(Array.isArray(message.content) && message.content.some((block) => block.type === "tool_result"));
+
 function headPromptIndex(tail: PayloadMessage[]): number {
-	const index = tail.findIndex(
-		(message) =>
-			message.role === "user" &&
-			!(Array.isArray(message.content) && message.content.some((block) => block.type === "tool_result")),
-	);
+	const index = tail.findIndex(isHeadPrompt);
 	if (index === -1) {
 		throw new Error("observation tail has no head instruction");
 	}
@@ -1106,4 +1107,61 @@ export function mergeOpenAIObservationPayload(
 		});
 	}
 	return { ...captured, input: [...captured.input, ...tailItems] };
+}
+
+// ── Requests rebuilt instead of captured (pi-hydra/durable) ──
+// pi session 71e424e8-367a-426a-98f1-d137fa80fd84, 2026-12-08.
+//
+// On Pi Durable a head does not replay a captured request: its request is
+// built again by pi-ai from the conversation, with the main assistant's model,
+// options and session. The two helpers below give it the same cache rule as
+// mergeObservationPayload, and a way to check that the rebuilt start of the
+// request is the one the main assistant sent.
+
+/**
+ * The comparable part of a request: everything except cache marks, the form
+ * of a message's text and, on Anthropic, the effort messages pi-ai adds.
+ * With `count`, only the first `count` messages are kept,
+ * which cuts a head's request back to the main assistant's. Returns null for
+ * a request shape it does not know, or a request shorter than `count`.
+ */
+export function requestPrefix(payload: unknown, count?: number): { key: string; count: number } | null {
+	if (isAnthropicPayload(payload)) {
+		const { messages, ...rest } = payload;
+		const kept = structuredClone(messages.filter((message) => !isEffortMessage(message)));
+		if (count !== undefined && kept.length < count) return null;
+		const prefix = count === undefined ? kept : kept.slice(0, count);
+		stripMessageMarkers(prefix);
+		// pi-ai sends the newest user message as one text block, to mark it, and the same message
+		// as a string once it is older. The API reads both the same (measured: a head with the
+		// string form read the whole cached prefix the block form wrote), and so does pi-ai's own
+		// thread check (hashThreadPrefix).
+		for (const message of prefix) {
+			if (typeof message.content === "string") message.content = [{ type: "text", text: message.content }];
+		}
+		return { key: JSON.stringify({ ...rest, messages: prefix }), count: prefix.length };
+	}
+	return null;
+}
+
+/**
+ * pi-ai built this Anthropic request for a head: the main assistant's request,
+ * its final turn, the head's instruction and maybe an effort message. pi-ai
+ * marked the instruction for caching. The rule of mergeObservationPayload
+ * applies instead: the mark moves onto the end of the final turn, so paying to
+ * store it also warms up the main assistant's next turn, and the instruction,
+ * read only once, is not cached.
+ */
+export function markRebuiltObservation(payload: AnthropicPayload): AnthropicPayload {
+	const rebuilt = structuredClone(payload);
+	const promptIndex = rebuilt.messages.findLastIndex(isHeadPrompt);
+	if (promptIndex === -1) {
+		throw new Error("the head's request has no head instruction");
+	}
+	const stripped = stripMessageMarkers(rebuilt.messages);
+	const target = lastMarkableBlockOf(rebuilt.messages.slice(0, promptIndex));
+	if (target) {
+		target.cache_control = stripped ?? { type: "ephemeral" };
+	}
+	return rebuilt;
 }

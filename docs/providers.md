@@ -13,6 +13,8 @@ Observation is enabled only for provider/API pairs whose replay safety and cache
 - OpenAI's official `openai-responses` endpoint with ChatGPT OAuth sign-in, tested on GPT-6.1 Sol;
 - the local [pi-ds4](https://github.com/mitsuhiko/pi-ds4) provider with `openai-responses` (its default protocol), tested on DeepSeek V4 Flash.
 
+In Pi Durable conversations and Flue 3 agents (`pi-hydra/durable`, `pi-hydra/flue`), only Anthropic so far ([measurements](#pi-durable-and-flue-3)).
+
 Under a pi virtual model, which picks a model for each request, the gate and the head's request use the model that answered, as its reply names it. Measured 2026-11-19 with `openai-codex/gpt-6.2-sol-fast` from pi-fast-models, which sends every request to `gpt-6.2-sol` with `service_tier: priority`: a navigator head on a three-step bash task made 4 checks, each reading 16,384–16,640 of about 17,500 input tokens from cache (94%). The same task on `gpt-6.2-astra` selected directly: 4 checks, 16,512–16,640 of about 17,550 (94%).
 
 Older Codex and other ChatGPT models pass their respective runtime gates but their cache economics are unvalidated, as do the other models pi-ds4 serves (DeepSeek V4.1, V4 Pro, GLM). pi-ds4's other protocols stay disabled. The OpenAI API-key path shares serializer code but remains disabled until measured. Other pairs warn once and skip observation rather than risk full-price replay or driver breakage.
@@ -160,9 +162,24 @@ The same task took 43 s without Hydra and 137 s with three heads (navigator and 
 
 The per-check records of these runs and of the form comparison above are in [`experiments/ds4-heads-2026-10-02.jsonl`](https://github.com/pandysp/pi-hydra/blob/81d3549d95383a8da837b7e62bd0186ccac8388a/experiments/ds4-heads-2026-10-02.jsonl).
 
-### Flue agents
+### Pi Durable and Flue 3
 
-[flue-hydra](https://github.com/pandysp/flue-hydra) runs the same heads in Flue agents; its measurements live in its README.
+<!-- pi session 71e424e8-367a-426a-98f1-d137fa80fd84, 2026-12-08 -->
+Measured December 8, 2026 (Anthropic 4 runs, then 20 more with 90–93% read and none missing; Codex 32 runs) with `pi-hydra/flue` on Flue 3.0.0-beta.1 and pi-ai 1.8.0, subscription logins, low thinking, one judge head and a prefix of about 7K tokens (Anthropic) and 5K (Codex): an agent whose multiply tool is wrong, as in flue-hydra's October measurements. Each check is the agent's last request, its answer and the head prompt.
+
+| Provider | First check of an answer | Check after a correction |
+|---|---|---|
+| Anthropic, Opus 5.5 | 7,216 of 7,953–8,104 read from cache in 4/4 runs (89–91%); the answer written to cache (110–261), the head prompt (627) new; $0.008–0.013, 2.7–3.6 s | 7,597 and 7,625 of 8,504–8,537 read (89%, 2 runs) |
+| Codex, GPT-5.6 Luna, `websocket`, heads on the agent's session | 88–98% read in 27/32 runs, **0 in 5/32**; 1.9–6.4 s | 85–89% read in 20/22, 0 in 2/22 |
+
+For comparison, October 1–2 on Flue 2 (flue-hydra): Anthropic read about 88% on the first check and 86–88% after a correction; Codex GPT-5.5 read 91% or 65% on the first check, 0 in 2 of 25, and 63% after a correction, 0 in 1 of 24. `pi-hydra/durable` refuses Codex; the catch rate below says why.
+
+Two things matter for the cache here, both found in these measurements:
+
+- **Message threads.** With a session id, pi-ai 1.8 sends Anthropic requests as continuations of a server-side message thread, carrying only the new messages. A head sent on the agent's session became a continuation of the agent's thread: its cache mark on the answer was cut off (nothing written, the answer paid as new input) and the agent's next request had to start a new thread. Heads now go out as full replays (`disableContinuation`). Measured with a tool round on Opus 5.5: the replay read 7,167 and wrote the answer (290), a second head read 7,457, and the agent's next request was still a thread continuation and read 7,457 too.
+- **Text form.** pi-ai sends the newest user message as a text block, to mark it, and as a plain string once it is older. Anthropic reads both from the same cache entry: a head with the string form read the 6,636 tokens the block form had written.
+
+The heads' catch rate on a wrong first answer: Anthropic 4 of 4 in 20 runs (in the other 16 the agent fixed the tool's result itself), Codex 19 of 32. In 8 of the Codex runs the head asked for the agent's tool, which a judge head cannot run, and the check failed; in 5 it found nothing. That, not the cache, is why Codex stays refused. <!-- pi session 71e424e8, 2026-12-08 -->
 
 ### Interpreting the numbers
 
