@@ -1,4 +1,4 @@
-// End-to-end tests of pi-hydra/durable and pi-hydra/flue: real Flue 3.0.0-beta.1 and the real pi-ai
+// End-to-end tests of pi-hydra/durable and pi-hydra/flue: real Flue 3.0.0-beta.3 and the real pi-ai
 // Anthropic provider against a fake Anthropic server, so the tests see the exact request bodies.
 // Each agent runs as its own process (test/flue-agent.ts), so a test can crash it and resume.
 // pi session 71e424e8-367a-426a-98f1-d137fa80fd84, 2026-12-08.

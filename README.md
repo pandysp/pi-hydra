@@ -82,7 +82,7 @@ export function Reviewer() {
 }
 ```
 
-For a Pi Durable harness without Flue, select `hydraExtension({ heads })` from `pi-hydra/durable`. Install `@earendil-works/pi-durable` at the version your Flue release depends on (1.8.0 for `@flue/runtime` 3.0.0-beta.1). The pi packages for the terminal (`pi-coding-agent`, `pi-tui`, `pi-agent-core`) are not needed.
+For a Pi Durable harness without Flue, select `hydraExtension({ heads })` from `pi-hydra/durable`. Install `@earendil-works/pi-durable` at the version your Flue release depends on (1.8.0 for `@flue/runtime` 3.0.0-beta.3). The pi packages for the terminal (`pi-coding-agent`, `pi-tui`, `pi-agent-core`) are not needed.
 
 - **What the agent sees:** findings arrive as one user message, `<pi-hydra>…</pi-hydra>`. Flue's SDK and `@flue/react` show it as a `pi.user` message, not a `user` one, and the rejected answer stays in the transcript before it.
 - **What your code reads:** every check writes a `pi-hydra.review` entry; `readReviews(view.entries)` returns them, with each head's outcome, findings, cache use and whether the answer stood with findings open (`unresolved`). An answer without a review entry was not checked. `reply.text` is the final answer only.
