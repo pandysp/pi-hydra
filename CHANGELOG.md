@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- `pi-hydra/flue` now pins `@flue/runtime` 3.0.0-beta.4, the newest Flue 3 beta; 0.2.0's exact pin on 3.0.0-beta.3 clashed with it. Flue 3.0.0-beta.4 adds a record limit on Cloudflare and a faster base64 check; nothing in pi-hydra changes. <!-- pi session da09a258 head beta4-hydra-workflows, 2026-12-11 -->
+- A Pi Durable or Flue conversation on a provider heads don't support (Codex for now) no longer says heads would miss the main assistant's cache as the reason. Codex's cache works; its heads caught only 19 of 32 wrong answers, so its checks stay off and fail as `unsupported-api`.
+
 ## 0.2.0
 
 - Heads can now check the answers of [Pi Durable](https://github.com/earendil-works/pi/tree/main/packages/durable) conversations (`pi-hydra/durable`) and Flue 3 agents (`pi-hydra/flue`, `useHydra(heads)`), before an answer stands. This replaces flue-hydra for Flue 3. The check is a durable task: a crash resumes it without generating the answer again, and each check leaves a `pi-hydra.review` entry (`readReviews()`). Judge heads only, Anthropic only for now; Codex is built but stays off: its cache works, but its heads caught only 19 of 32 wrong answers in our measurement (see docs/providers.md). The pi extension is unchanged; the package now has an `exports` map, so its modules can no longer be imported one by one. See [Pi Durable and Flue 3 agents](README.md#pi-durable-and-flue-3-agents). <!-- pi session 71e424e8, 2026-12-08 -->

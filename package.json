@@ -1,6 +1,6 @@
 {
 	"name": "pi-hydra",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"description": "Extra heads for your pi coding agent, Pi Durable and Flue 3 agents: live oversight through prompt-cache replay",
 	"keywords": [
 		"pi-package",
@@ -59,7 +59,7 @@
 		"@earendil-works/pi-coding-agent": "1.8.0",
 		"@earendil-works/pi-durable": "1.8.0",
 		"@earendil-works/pi-tui": "1.8.0",
-		"@flue/runtime": "3.0.0-beta.3",
+		"@flue/runtime": "3.0.0-beta.4",
 		"@types/node": "^22",
 		"typebox": "1.3.27",
 		"typescript": "^5.7",
@@ -72,7 +72,7 @@
 		"@earendil-works/pi-coding-agent": ">=0.87.1",
 		"@earendil-works/pi-durable": "1.8.x",
 		"@earendil-works/pi-tui": ">=0.87.1",
-		"@flue/runtime": "3.0.0-beta.3"
+		"@flue/runtime": "3.0.0-beta.4"
 	},
 	"peerDependenciesMeta": {
 		"@earendil-works/pi-agent-core": {
