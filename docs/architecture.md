@@ -140,7 +140,7 @@ Messages Hydra sends for a head are saved like that head's steers; the entries a
 
 ## Cache hit ratio
 
-Detailed hit-rate tables, session costs, measurement dates, and interpretation are maintained in [Economics and measurements](providers.md#economics-and-measurements). The architectural point is narrower: an observation pays for its fresh tail while reusing as much of the captured driver prefix as the provider makes cache-readable.
+Detailed hit-rate tables, session costs, measurement dates, and interpretation are maintained in [Economics and measurements](providers.md#economics-and-measurements). The architectural point is narrower: an observation pays for its fresh tail while reusing as much of the captured driver prefix as the provider makes cache-readable. The prefix is cached, but it is still uploaded in full on every check ([Upload per check](providers.md#provider-limits)). <!-- pi session f102e978, 2026-12-11 -->
 
 ## Observation timing
 
