@@ -348,7 +348,7 @@ describe("the npm package", () => {
 			["checkHeads", "hydraExtension", "readReviews", "supportsApi"],
 			["checkHeads", "readReviews", "supportsApi", "useHydra"],
 			true,
-			false, // Codex waits for its cache numbers to be accepted
+			false, // Codex stays off: its heads catch too few wrong answers
 		]);
 		// The review logic is internal: no deep imports.
 		expect(() => execFileSync(process.execPath, ["--input-type=module", "-e", 'await import("pi-hydra/utils.ts")'], { cwd: project, stdio: "pipe" })).toThrow(/ERR_PACKAGE_PATH_NOT_EXPORTED/);

@@ -172,7 +172,7 @@ Measured December 8, 2026 (Anthropic 4 runs, then 20 more with 90–93% read and
 | Anthropic, Opus 5.5 | 7,216 of 7,953–8,104 read from cache in 4/4 runs (89–91%); the answer written to cache (110–261), the head prompt (627) new; $0.008–0.013, 2.7–3.6 s | 7,597 and 7,625 of 8,504–8,537 read (89%, 2 runs) |
 | Codex, GPT-5.6 Luna, `websocket`, heads on the agent's session | 88–98% read in 27/32 runs, **0 in 5/32**; 1.9–6.4 s | 85–89% read in 20/22, 0 in 2/22 |
 
-For comparison, October 1–2 on Flue 2 (flue-hydra): Anthropic read about 88% on the first check and 86–88% after a correction; Codex GPT-5.5 read 91% or 65% on the first check, 0 in 2 of 25, and 63% after a correction, 0 in 1 of 24. Codex counts as supported only once its numbers are accepted; until then `pi-hydra/durable` refuses it.
+For comparison, October 1–2 on Flue 2 (flue-hydra): Anthropic read about 88% on the first check and 86–88% after a correction; Codex GPT-5.5 read 91% or 65% on the first check, 0 in 2 of 25, and 63% after a correction, 0 in 1 of 24. `pi-hydra/durable` refuses Codex; the catch rate below says why.
 
 Two things matter for the cache here, both found in these measurements:
 
