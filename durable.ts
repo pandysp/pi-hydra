@@ -39,8 +39,8 @@ const DURABLE_DELIVERY_GUIDANCE =
 /**
  * Provider APIs whose requests heads can rebuild with the main assistant's cache, measured live
  * (docs/providers.md#pi-durable-and-flue-3). Codex was built and measured on 2026-12-08 (the commit
- * before the one that removed it) and counts as supported only once its cache numbers are
- * accepted; until then a Codex conversation's checks fail as `unsupported-api`, with no uncached
+ * before the one that removed it). Its cache passed, but its heads caught too few wrong answers
+ * (11 of 20), so a Codex conversation's checks fail as `unsupported-api`, with no uncached
  * fallback.
  */
 const SUPPORTED_APIS: readonly string[] = ["anthropic-messages"];
