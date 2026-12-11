@@ -229,7 +229,7 @@ async function checkHead(
 	const model = runtime.models.getModel(answer.provider, answer.model) as Model<Api> | undefined;
 	if (model === undefined) return { record: failedRecord(head.name, "exception", `model ${answer.provider}/${answer.model} is not available`), prefix: "unknown" };
 	if (!supportsApi(model.api)) {
-		return { record: failedRecord(head.name, "unsupported-api", `provider API ${model.api} is not supported here (supported: ${SUPPORTED_APIS.join(", ")}); heads would not read the main assistant's cache`), prefix: "unknown" };
+		return { record: failedRecord(head.name, "unsupported-api", `provider API ${model.api} is not supported here (supported: ${SUPPORTED_APIS.join(", ")}); heads are validated only on these (docs/providers.md#pi-durable-and-flue-3)`), prefix: "unknown" };
 	}
 	const stream = runtime.settings.stream;
 	const sessionId = (await runtime.snapshot(ProviderDoc, runtime.conversationId, context))?.sessionId;
