@@ -15,6 +15,7 @@ import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-durabl
 import type { EntryRecord, Storage, StorageWrite } from "@earendil-works/pi-durable";
 import { defineTool, init, useExtension, useModel, useSubagent, useTool } from "@flue/runtime";
 import { sqlite, start } from "@flue/runtime/node";
+import type { Provider } from "@flue/runtime/node";
 import * as v from "valibot";
 import { readReviews, useHydra } from "../flue.ts";
 
@@ -38,7 +39,9 @@ const model = {
 	baseUrl: `http://127.0.0.1:${env("HYDRA_PORT")}`,
 	...(process.env.HYDRA_THREADS === "1" ? { compat: { ...catalog.compat, supportsMessageThreads: true } } : {}),
 };
-const provider = { ...base, getModels: () => [model] };
+// latest-pi upgrades the provider, but Flue pins its own pi-ai. The two copies have
+// distinct transcript and stream types. Bridge only the real provider, not our model override.
+const provider = { ...(base as unknown as Provider<"anthropic-messages">), getModels: () => [model] };
 
 const text = (entry: EntryRecord): string =>
 	(entry.model ?? []).flatMap((message) => typeof message.content === "string" ? [message.content] : message.content.flatMap((part) => (part.type === "text" ? [part.text] : []))).join("");
